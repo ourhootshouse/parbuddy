@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+worker/node_modules/
+
+# Wrangler / Cloudflare
+.wrangler/
+worker/.wrangler/
+.dev.vars
+worker/.dev.vars
+.dev.vars.*
+!worker/.dev.vars.example
+
+# Build
+dist/
+worker/dist/
+*.tsbuildinfo
+
+# iOS / Xcode
+ios/*.xcodeproj/
+ios/*.xcworkspace/
+ios/DerivedData/
+ios/build/
+**/xcuserdata/
+**/*.xcuserstate
+**/.swiftpm/
+**/DerivedData/
+
+# OS / editor
+.DS_Store
+*.log
+.idea/
+.vscode/
+coverage/
+worker/coverage/
+
+# Signing / secrets
+*.p8
+*.p12
+*.mobileprovision
+*.pem

@@ -1,0 +1,87 @@
+name: ParBuddy
+options:
+  bundleIdPrefix: com.ourhootshouse
+  deploymentTarget:
+    iOS: "17.2"
+  createIntermediateGroups: true
+  groupSortPosition: top
+configFiles:
+  Debug: Config/Shared.xcconfig
+  Release: Config/Shared.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    IPHONEOS_DEPLOYMENT_TARGET: "17.2"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    CURRENT_PROJECT_VERSION: 1
+    MARKETING_VERSION: 1.0.0
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: 35D764JJVH
+    META_APP_ID: "0"
+    CLIENT_TOKEN: "developer-mode-placeholder"
+    PARBUDDY_API_BASE: "https://parbuddy.ourhootshouse.workers.dev"
+packages:
+  MetaWearablesDAT:
+    url: https://github.com/meta/meta-wearables-dat-ios
+    exactVersion: 1.2.0
+targets:
+  ParBuddy:
+    type: application
+    platform: iOS
+    sources:
+      - path: ParBuddy
+        excludes:
+          - Info.plist
+          - PrivacyInfo.xcprivacy
+      - path: ParBuddy/PrivacyInfo.xcprivacy
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ourhootshouse.parbuddy
+        PRODUCT_NAME: ParBuddy
+        INFOPLIST_FILE: ParBuddy/Info.plist
+        CODE_SIGN_ENTITLEMENTS: ParBuddy/ParBuddy.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        GENERATE_INFOPLIST_FILE: false
+      configs:
+        Debug:
+          CODE_SIGN_STYLE: Automatic
+        Release:
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: "Apple Distribution"
+          DEVELOPMENT_TEAM: 35D764JJVH
+          PROVISIONING_PROFILE_SPECIFIER: "ParBuddy App Store"
+    entitlements:
+      path: ParBuddy/ParBuddy.entitlements
+    info:
+      path: ParBuddy/Info.plist
+      properties:
+        CFBundleDisplayName: ParBuddy
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        ITSAppUsesNonExemptEncryption: false
+    dependencies:
+      - package: MetaWearablesDAT
+        product: MWDATCore
+      - package: MetaWearablesDAT
+        product: MWDATCamera
+      - package: MetaWearablesDAT
+        product: MWDATDisplay
+      - package: MetaWearablesDAT
+        product: MWDATInputs
+      - package: MetaWearablesDAT
+        product: MWDATMockDevice
+  ParBuddyTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: ParBuddyTests
+    dependencies:
+      - target: ParBuddy
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ourhootshouse.parbuddy.tests
+        GENERATE_INFOPLIST_FILE: true
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/ParBuddy.app/ParBuddy"
+        BUNDLE_LOADER: "$(TEST_HOST)"
