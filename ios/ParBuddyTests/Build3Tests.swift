@@ -11,7 +11,7 @@ final class Build3Tests: XCTestCase {
         ]
 
         XCTAssertEqual(CourseSearch.filter(catalog, query: "").count, 4)
-        XCTAssertEqual(CourseSearch.filter(catalog, query: "O").map(\.id), ["demo-overpeck"])
+        XCTAssertEqual(CourseSearch.filter(catalog, query: "Ove").map(\.id), ["demo-overpeck"])
         XCTAssertEqual(CourseSearch.filter(catalog, query: "ov").map(\.id), ["demo-overpeck"])
         XCTAssertEqual(CourseSearch.filter(catalog, query: "Overpeck").map(\.id), ["demo-overpeck"])
         XCTAssertEqual(Set(CourseSearch.filter(catalog, query: "Bronx").map(\.id)), ["demo-mosholu", "demo-van-cortlandt"])

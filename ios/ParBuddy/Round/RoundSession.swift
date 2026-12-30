@@ -194,6 +194,8 @@ final class RoundSession: ObservableObject {
         } else if glassesMode == .live, !glasses.requiresPairingConfirmation {
             Task { await glasses.connect() }
         }
+        refreshYardage()
+        refreshPreviewSnapshot()
         wakeHUD()
     }
 
