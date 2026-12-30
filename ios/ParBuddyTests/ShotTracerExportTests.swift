@@ -9,6 +9,8 @@ final class ShotTracerExportTests: XCTestCase {
         let source = dir.appendingPathComponent("source.mp4")
         let output = dir.appendingPathComponent("traced.mp4")
         try await SyntheticClipFactory.writeDemoClip(to: source, seconds: 1.2)
+        let sourceDuration = try await AVURLAsset(url: source).load(.duration).seconds
+        XCTAssertGreaterThan(sourceDuration, 0.8)
 
         let arc = ShotTracerMath.arcFromManualSeeds(
             launch: TracePoint(x: 0.15, y: 0.75, t: 0),
@@ -20,7 +22,7 @@ final class ShotTracerExportTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: output.path))
         let asset = AVURLAsset(url: output)
         let duration = try await asset.load(.duration)
-        XCTAssertGreaterThan(duration.seconds, 0.4)
+        XCTAssertGreaterThan(duration.seconds, sourceDuration * 0.7)
         let tracks = try await asset.loadTracks(withMediaType: .video)
         XCTAssertFalse(tracks.isEmpty)
         let attrs = try FileManager.default.attributesOfItem(atPath: output.path)

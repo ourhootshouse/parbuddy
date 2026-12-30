@@ -51,9 +51,14 @@ final class ShotClipRecorder: @unchecked Sendable {
     }
 
     func append(_ image: UIImage) {
-        queue.async {
-            guard self.started, let adaptor = self.adaptor, let input = self.input, input.isReadyForMoreMediaData else { return }
-            guard let buffer = Self.pixelBuffer(from: image) else { return }
+        queue.sync {
+            guard self.started, let adaptor = self.adaptor, let input = self.input else { return }
+            var spins = 0
+            while !input.isReadyForMoreMediaData && spins < 250 {
+                Thread.sleep(forTimeInterval: 0.004)
+                spins += 1
+            }
+            guard input.isReadyForMoreMediaData, let buffer = Self.pixelBuffer(from: image) else { return }
             let time = CMTime(value: self.frameIndex, timescale: 24)
             adaptor.append(buffer, withPresentationTime: time)
             self.frameIndex += 1

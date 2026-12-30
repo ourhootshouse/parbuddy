@@ -95,21 +95,22 @@ enum ShotTracerProcessor {
         writer.startSession(atSourceTime: .zero)
 
         let totalSeconds = max(duration.seconds, 0.001)
+        var appended = 0
         while let sample = readerOutput.copyNextSampleBuffer() {
             while !input.isReadyForMoreMediaData {
                 try await Task.sleep(nanoseconds: 2_000_000)
             }
             let pts = CMSampleBufferGetPresentationTimeStamp(sample)
             let progress = min(1, max(0, pts.seconds / totalSeconds))
-            guard let pixel = CMSampleBufferGetImageBuffer(sample),
-                  let composited = composite(pixelBuffer: pixel, size: size, arc: arc, progress: progress) else {
-                continue
+            guard let pixel = CMSampleBufferGetImageBuffer(sample) else { continue }
+            let frame = composite(pixelBuffer: pixel, size: size, arc: arc, progress: progress) ?? pixel
+            if adaptor.append(frame, withPresentationTime: pts) {
+                appended += 1
             }
-            adaptor.append(composited, withPresentationTime: pts)
         }
         input.markAsFinished()
         await writer.finishWriting()
-        if writer.status != .completed {
+        if writer.status != .completed || appended == 0 {
             throw writer.error ?? ShotTracerExportError.writerFailed
         }
     }
