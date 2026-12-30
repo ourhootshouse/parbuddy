@@ -20,7 +20,7 @@ struct GPSAccuracyPill: View {
             Circle()
                 .fill(stale ? PBTheme.amber : PBTheme.emerald)
                 .frame(width: 8, height: 8)
-            Text(stale ? (yardage.warning ?? "GPS weak") : "±\(yardage.accuracyYards ?? 0) yd")
+            Text(stale ? (yardage.warning ?? "GPS weak") : "±\(yardage.accuracyYards ?? 0) \(yardage.unit.abbreviation)")
                 .font(.pbNumber(13, weight: .semibold))
         }
         .foregroundStyle(PBTheme.ivory)

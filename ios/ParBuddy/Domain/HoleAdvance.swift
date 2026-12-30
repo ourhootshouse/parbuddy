@@ -21,13 +21,20 @@ struct HoleAdvanceEngine: Equatable, Sendable {
     var requiredNearTeeFixes: Int = 3
     var maxAccuracyMeters: Double = 25
 
-    init(currentHole: Int = 1, holeCount: Int = 18) {
+    var holeOrder: [Int] = []
+
+    init(currentHole: Int = 1, holeCount: Int = 18, holeOrder: [Int] = []) {
         self.currentHole = currentHole
         self.holeCount = holeCount
+        self.holeOrder = holeOrder
     }
 
     mutating func manualOverride(to hole: Int) {
-        currentHole = min(max(hole, 1), holeCount)
+        if holeOrder.contains(hole) {
+            currentHole = hole
+        } else {
+            currentHole = min(max(hole, 1), holeCount)
+        }
         leftGreen = false
         dwellStartedAt = nil
         consecutiveNearTee = 0
@@ -46,8 +53,13 @@ struct HoleAdvanceEngine: Equatable, Sendable {
             leftGreen = true
         }
 
-        let nextNumber = currentHole + 1
-        guard leftGreen, nextNumber <= holeCount,
+        let nextNumber: Int
+        if let idx = holeOrder.firstIndex(of: currentHole), idx + 1 < holeOrder.count {
+            nextNumber = holeOrder[idx + 1]
+        } else {
+            nextNumber = currentHole + 1
+        }
+        guard leftGreen, nextNumber != currentHole,
               let next = holes.first(where: { $0.number == nextNumber }) else {
             return nil
         }

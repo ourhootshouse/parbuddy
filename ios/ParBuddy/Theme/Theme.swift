@@ -9,6 +9,10 @@ enum PBTheme {
     static let coral = Color(red: 0.98, green: 0.38, blue: 0.36)
     static let ivory = Color.white
     static let mute = Color.white.opacity(0.62)
+    static let backGreen = Color(red: 0.31, green: 0.89, blue: 0.52)
+    static let centerYellow = Color(red: 0.98, green: 0.86, blue: 0.28)
+    static let frontRed = Color(red: 0.98, green: 0.38, blue: 0.36)
+    static let overlay = Color.black.opacity(0.62)
 }
 
 extension Font {

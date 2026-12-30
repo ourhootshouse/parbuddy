@@ -2,47 +2,63 @@ import SwiftUI
 
 struct ScorecardView: View {
     @ObservedObject var session: RoundSession
+    var historicalRound: GolfRound? = nil
     @Environment(\.dismiss) private var dismiss
+
+    init(session: RoundSession, round: GolfRound? = nil) {
+        self.session = session
+        self.historicalRound = round
+    }
+
+    private var round: GolfRound? { historicalRound ?? session.round }
 
     var body: some View {
         NavigationStack {
             ZStack {
                 FairwayBackground()
-                if let round = session.round {
+                if let round {
+                    let played = round.course.holes.filter { round.playedHoles.contains($0.number) }
+                    let toPar = GeoMath.formatToPar(ScoreMath.toPar(scores: round.scores, holes: played))
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
                             HStack {
                                 Text(round.course.name)
                                     .font(.system(size: 22, weight: .heavy))
                                 Spacer()
-                                ToParBadge(text: session.toParText)
+                                ToParBadge(text: toPar)
                             }
                             .foregroundStyle(PBTheme.ivory)
 
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                nineTable(
-                                    title: "OUT",
-                                    holes: Array(round.course.holes.prefix(9)),
-                                    round: round,
-                                    totals: [("OUT", ScoreMath.strokeTotal(scores: round.scores, holes: 1...9))],
-                                    parTotals: [round.course.holes.prefix(9).map(\.par).reduce(0, +)]
-                                )
+                            let front = played.filter { $0.number <= 9 }
+                            let back = played.filter { $0.number >= 10 }
+                            if !front.isEmpty {
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    nineTable(
+                                        title: back.isEmpty ? "CARD" : "OUT",
+                                        holes: front,
+                                        round: round,
+                                        totals: [("OUT", front.compactMap { hole in round.scores.first(where: { $0.hole == hole.number })?.strokes }.reduce(0, +))],
+                                        parTotals: [front.map(\.par).reduce(0, +)]
+                                    )
+                                }
                             }
 
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                nineTable(
-                                    title: "IN",
-                                    holes: Array(round.course.holes.dropFirst(9)),
-                                    round: round,
-                                    totals: [
-                                        ("IN", ScoreMath.strokeTotal(scores: round.scores, holes: 10...18)),
-                                        ("TOT", ScoreMath.strokeTotal(scores: round.scores, holes: 1...18)),
-                                    ],
-                                    parTotals: [
-                                        round.course.holes.dropFirst(9).map(\.par).reduce(0, +),
-                                        round.course.holes.map(\.par).reduce(0, +),
-                                    ]
-                                )
+                            if !back.isEmpty {
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    nineTable(
+                                        title: "IN",
+                                        holes: back,
+                                        round: round,
+                                        totals: [
+                                            ("IN", back.compactMap { hole in round.scores.first(where: { $0.hole == hole.number })?.strokes }.reduce(0, +)),
+                                            ("TOT", played.compactMap { hole in round.scores.first(where: { $0.hole == hole.number })?.strokes }.reduce(0, +)),
+                                        ],
+                                        parTotals: [
+                                            back.map(\.par).reduce(0, +),
+                                            played.map(\.par).reduce(0, +),
+                                        ]
+                                    )
+                                }
                             }
 
                             legend

@@ -20,15 +20,33 @@ enum GeoMath {
         Int((haversineMeters(a, b) / metersPerYard).rounded())
     }
 
+    static func meters(from a: LatLon, to b: LatLon) -> Int {
+        Int(haversineMeters(a, b).rounded())
+    }
+
+    static func distance(_ meters: Double, unit: DistanceUnit) -> Int {
+        switch unit {
+        case .yards:
+            return Int((meters / metersPerYard).rounded())
+        case .meters:
+            return Int(meters.rounded())
+        }
+    }
+
+    static func distance(from a: LatLon, to b: LatLon, unit: DistanceUnit) -> Int {
+        distance(haversineMeters(a, b), unit: unit)
+    }
+
     static func yardages(
         player: LatLon,
         hole: HoleGeometry,
         horizontalAccuracyMeters: Double,
         timestamp: Date,
-        now: Date = Date()
+        now: Date = Date(),
+        unit: DistanceUnit = .yards
     ) -> YardageFix {
         let accuracyYards = horizontalAccuracyMeters >= 0
-            ? Int((horizontalAccuracyMeters / metersPerYard).rounded())
+            ? distance(horizontalAccuracyMeters, unit: unit)
             : nil
         let staleAccuracy = horizontalAccuracyMeters < 0 || horizontalAccuracyMeters > staleAccuracyMeters
         let staleAge = now.timeIntervalSince(timestamp) > staleAgeSeconds
@@ -40,13 +58,67 @@ enum GeoMath {
             warning = "GPS stale"
         }
         return YardageFix(
-            front: yards(from: player, to: hole.green.front),
-            center: yards(from: player, to: hole.green.center),
-            back: yards(from: player, to: hole.green.back),
+            front: distance(from: player, to: hole.green.front, unit: unit),
+            center: distance(from: player, to: hole.green.center, unit: unit),
+            back: distance(from: player, to: hole.green.back, unit: unit),
             accuracyYards: accuracyYards,
             isStale: stale,
-            warning: warning
+            warning: warning,
+            unit: unit
         )
+    }
+
+    static func targetSplit(
+        player: LatLon,
+        waypoint: LatLon,
+        pin: LatLon,
+        unit: DistanceUnit
+    ) -> TargetSplit {
+        TargetSplit(
+            playerToWaypoint: distance(from: player, to: waypoint, unit: unit),
+            waypointToPin: distance(from: waypoint, to: pin, unit: unit),
+            unit: unit
+        )
+    }
+
+    /// Default landing target along the tee/player → pin line, about a driver away or 55% of the hole.
+    static func defaultWaypoint(player: LatLon, pin: LatLon) -> LatLon {
+        let total = haversineMeters(player, pin)
+        guard total > 1 else { return pin }
+        let carry = min(total * 0.55, 230 * metersPerYard)
+        let t = carry / total
+        return LatLon(
+            lat: player.lat + (pin.lat - player.lat) * t,
+            lon: player.lon + (pin.lon - player.lon) * t
+        )
+    }
+
+    static func midpoint(_ a: LatLon, _ b: LatLon) -> LatLon {
+        LatLon(lat: (a.lat + b.lat) / 2, lon: (a.lon + b.lon) / 2)
+    }
+
+    static func bearingDegrees(from a: LatLon, to b: LatLon) -> Double {
+        let lat1 = a.lat * .pi / 180
+        let lat2 = b.lat * .pi / 180
+        let dLon = (b.lon - a.lon) * .pi / 180
+        let y = sin(dLon) * cos(lat2)
+        let x = cos(lat1) * sin(lat2) - sin(lat1) * cos(lat2) * cos(dLon)
+        let theta = atan2(y, x) * 180 / .pi
+        return (theta + 360).truncatingRemainder(dividingBy: 360)
+    }
+
+    static func isOffCourse(player: LatLon, hole: HoleGeometry, thresholdYards: Int = 700) -> Bool {
+        let toTee = yards(from: player, to: hole.tee)
+        let toGreen = yards(from: player, to: hole.green.center)
+        return min(toTee, toGreen) > thresholdYards
+    }
+
+    static func displayHoleYards(_ yards: Int?, unit: DistanceUnit) -> Int? {
+        guard let yards else { return nil }
+        switch unit {
+        case .yards: return yards
+        case .meters: return Int((Double(yards) * metersPerYard).rounded())
+        }
     }
 
     static func formatToPar(_ value: Int) -> String {

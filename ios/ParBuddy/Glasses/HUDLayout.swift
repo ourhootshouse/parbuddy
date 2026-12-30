@@ -1,4 +1,5 @@
 import MWDATDisplay
+import UIKit
 
 enum HUDLayout {
     static func yardage(_ snapshot: HUDSnapshot) -> FlexBox {
@@ -17,9 +18,7 @@ enum HUDLayout {
                 Text("H\(snapshot.hole) · Par \(snapshot.par)", style: .meta, color: .secondary)
                 Text(snapshot.toPar, style: .body)
             }
-            Text(snapshot.back, style: .body)
-            Text(snapshot.center, style: .heading)
-            Text(snapshot.front, style: .body)
+            Image(image: YardageHUDRenderer.card(snapshot), sizePreset: .fill, cornerRadius: .small)
             if snapshot.recording {
                 Text("● REC", style: .meta, color: .secondary)
             } else if snapshot.gpsWarning {
@@ -34,5 +33,41 @@ enum HUDLayout {
             Text("\(strokes)", style: .heading)
             Text("Swipe −1 / +1 · tap to confirm", style: .meta, color: .secondary)
         }
+    }
+}
+
+enum YardageHUDRenderer {
+    static let backGreen = UIColor(red: 0.31, green: 0.89, blue: 0.52, alpha: 1)
+    static let centerYellow = UIColor(red: 0.98, green: 0.86, blue: 0.28, alpha: 1)
+    static let frontRed = UIColor(red: 0.98, green: 0.38, blue: 0.36, alpha: 1)
+
+    static func card(_ snapshot: HUDSnapshot) -> UIImage {
+        let size = CGSize(width: 280, height: 168)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        return renderer.image { _ in
+            UIColor.clear.setFill()
+            UIRectFill(CGRect(origin: .zero, size: size))
+            drawLine(symbol: "▲", value: snapshot.back, color: backGreen, y: 8, hero: false)
+            drawLine(symbol: "▬", value: snapshot.center, color: centerYellow, y: 52, hero: true)
+            drawLine(symbol: "▼", value: snapshot.front, color: frontRed, y: 118, hero: false)
+        }
+    }
+
+    private static func drawLine(symbol: String, value: String, color: UIColor, y: CGFloat, hero: Bool) {
+        let cleaned = value
+            .replacingOccurrences(of: "Back ", with: "")
+            .replacingOccurrences(of: "Front ", with: "")
+            .replacingOccurrences(of: "▲ ", with: "")
+            .replacingOccurrences(of: "▼ ", with: "")
+        let symbolFont = UIFont.systemFont(ofSize: hero ? 22 : 16, weight: .bold)
+        let valueFont = UIFont.monospacedDigitSystemFont(ofSize: hero ? 44 : 26, weight: .heavy)
+        (symbol as NSString).draw(at: CGPoint(x: 12, y: y + (hero ? 12 : 6)), withAttributes: [
+            .font: symbolFont,
+            .foregroundColor: color,
+        ])
+        (cleaned as NSString).draw(at: CGPoint(x: 48, y: y), withAttributes: [
+            .font: valueFont,
+            .foregroundColor: color,
+        ])
     }
 }

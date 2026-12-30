@@ -53,6 +53,20 @@ describe("worker routes", () => {
     expect(body.courses.some((c) => c.id === "demo-pebble-beach")).toBe(true);
   });
 
+  it("lists bundled Overpeck, Mosholu, and Van Cortlandt courses", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("nope", { status: 503 })));
+    for (const [query, id] of [
+      ["Overpeck", "demo-overpeck"],
+      ["Mosholu", "demo-mosholu"],
+      ["Van Cortlandt", "demo-van-cortlandt"],
+    ] as const) {
+      const res = await worker.fetch(req(`/v1/courses?q=${encodeURIComponent(query)}`), env);
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { courses: Array<{ id: string }> };
+      expect(body.courses.some((c) => c.id === id)).toBe(true);
+    }
+  });
+
   it("returns hole par and front/center/back greens for a demo course", async () => {
     const res = await worker.fetch(req("/v1/courses/demo-bethpage-black"), env);
     expect(res.status).toBe(200);

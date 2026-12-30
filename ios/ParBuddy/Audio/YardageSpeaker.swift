@@ -13,8 +13,9 @@ final class YardageSpeaker {
         synth.speak(utterance)
     }
 
-    func speakYardage(hole: Int, par: Int, center: Int?, toPar: String) {
-        let yards = center.map { "\($0) to the center" } ?? "yardage unavailable"
+    func speakYardage(hole: Int, par: Int, center: Int?, toPar: String, unit: DistanceUnit = .yards) {
+        let unitWord = unit == .meters ? "meters" : "yards"
+        let yards = center.map { "\($0) \(unitWord) to the center" } ?? "yardage unavailable"
         speak("Hole \(hole), par \(par). \(yards). Score \(toPar).")
     }
 }
