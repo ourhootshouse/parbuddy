@@ -467,15 +467,15 @@ final class RoundSession: ObservableObject {
             previewSnapshot = HUDSnapshot(
                 hole: hole.number,
                 par: hole.par,
-                center: yardage.isStale ? "—" : "\(yardage.center ?? 0)",
-                back: yardage.isStale ? "Back —" : "▲ \(yardage.back ?? 0)",
-                front: yardage.isStale ? "Front —" : "▼ \(yardage.front ?? 0)",
+                center: (yardage.isStale && !yardage.isTeePreview) ? "—" : "\(yardage.center ?? 0)",
+                back: (yardage.isStale && !yardage.isTeePreview) ? "Back —" : "▲ \(yardage.back ?? 0)",
+                front: (yardage.isStale && !yardage.isTeePreview) ? "Front —" : "▼ \(yardage.front ?? 0)",
                 toPar: toParText,
                 recording: isRecording,
                 sleeping: hudSleeping,
-                gpsWarning: yardage.isStale,
+                gpsWarning: yardage.isStale && !yardage.isTeePreview,
                 scorePromptHole: pendingScoreHole,
-                scorePromptPar: pendingScoreHole.flatMap { number in hole(number: number)?.par },
+                scorePromptPar: pendingScoreHole.flatMap { number in self.hole(number: number)?.par },
                 scorePromptStrokes: pendingScore,
                 unit: distanceUnit
             )
@@ -625,13 +625,13 @@ final class RoundSession: ObservableObject {
         let snapshot = HUDSnapshot(
             hole: hole.number,
             par: hole.par,
-            center: yardage.isStale ? "—" : "\(yardage.center ?? 0)",
-            back: yardage.isStale ? "Back —" : "▲ \(yardage.back ?? 0)",
-            front: yardage.isStale ? "Front —" : "▼ \(yardage.front ?? 0)",
+            center: (yardage.isStale && !yardage.isTeePreview) ? "—" : "\(yardage.center ?? 0)",
+            back: (yardage.isStale && !yardage.isTeePreview) ? "Back —" : "▲ \(yardage.back ?? 0)",
+            front: (yardage.isStale && !yardage.isTeePreview) ? "Front —" : "▼ \(yardage.front ?? 0)",
             toPar: toParText,
             recording: isRecording,
             sleeping: hudSleeping,
-            gpsWarning: yardage.isStale,
+            gpsWarning: yardage.isStale && !yardage.isTeePreview,
             unit: distanceUnit
         )
         await glasses.sendHUD(snapshot)
