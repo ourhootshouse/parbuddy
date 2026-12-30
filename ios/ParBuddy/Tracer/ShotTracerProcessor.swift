@@ -115,26 +115,23 @@ enum ShotTracerProcessor {
         }
     }
 
-    static func renderOverlay(base: UIImage, arc: BezierArc) -> UIImage {
+    static func renderOverlay(base: UIImage, arc: BezierArc, progress: Double = 1) -> UIImage {
         let size = base.size
         let renderer = UIGraphicsImageRenderer(size: size)
         return renderer.image { ctx in
             base.draw(in: CGRect(origin: .zero, size: size))
-            let path = UIBezierPath()
-            path.move(to: CGPoint(x: arc.start.x * size.width, y: arc.start.y * size.height))
-            path.addQuadCurve(
-                to: CGPoint(x: arc.end.x * size.width, y: arc.end.y * size.height),
-                controlPoint: CGPoint(x: arc.control.x * size.width, y: arc.control.y * size.height)
-            )
-            ctx.cgContext.setShadow(offset: .zero, blur: 12, color: UIColor(red: 1, green: 0.85, blue: 0.2, alpha: 0.95).cgColor)
-            UIColor(red: 1, green: 0.92, blue: 0.35, alpha: 1).setStroke()
-            path.lineWidth = 5
-            path.lineCapStyle = .round
-            path.stroke()
-            let apex = CGPoint(x: arc.apex.x * size.width, y: arc.apex.y * size.height)
-            UIColor.white.setFill()
-            ctx.cgContext.fillEllipse(in: CGRect(x: apex.x - 6, y: apex.y - 6, width: 12, height: 12))
+            drawBroadcastArc(arc, progress: progress, size: size, in: ctx.cgContext)
         }
+    }
+
+    static func thumbnail(for url: URL) async -> UIImage? {
+        let asset = AVAsset(url: url)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 1280, height: 1280)
+        let time = CMTime(seconds: 0.05, preferredTimescale: 600)
+        guard let cg = try? generator.copyCGImage(at: time, actualTime: nil) else { return nil }
+        return UIImage(cgImage: cg)
     }
 
     private static func composite(pixelBuffer: CVPixelBuffer, size: CGSize, arc: BezierArc, progress: Double) -> CVPixelBuffer? {
@@ -144,31 +141,68 @@ enum ShotTracerProcessor {
         let image = UIImage(cgImage: cg)
         let drawn = UIGraphicsImageRenderer(size: size).image { ctx in
             image.draw(in: CGRect(origin: .zero, size: size))
-            drawPartialArc(arc, progress: progress, size: size, in: ctx.cgContext)
+            drawBroadcastArc(arc, progress: progress, size: size, in: ctx.cgContext)
         }
         return pixelBufferFromImage(drawn, size: size)
     }
 
-    private static func drawPartialArc(_ arc: BezierArc, progress: Double, size: CGSize, in context: CGContext) {
-        let path = UIBezierPath()
-        let steps = 36
-        let last = max(1, Int(Double(steps) * progress))
-        for i in 0...last {
-            let t = Double(i) / Double(steps)
-            let p = ShotTracerMath.point(on: arc, t: t)
-            let point = CGPoint(x: p.x * size.width, y: p.y * size.height)
-            if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
+    static func drawBroadcastArc(_ arc: BezierArc, progress: Double, size: CGSize, in context: CGContext) {
+        let steps = 56
+        let clamped = min(max(progress, 0), 1)
+        let last = max(1, Int(Double(steps) * clamped))
+        let base = max(5.5, min(size.width, size.height) * 0.016)
+        let emerald = UIColor(red: 0.13, green: 0.77, blue: 0.37, alpha: 1)
+        let bloom = UIColor(red: 0.20, green: 0.95, blue: 0.52, alpha: 0.92)
+
+        context.saveGState()
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+
+        for i in 0..<last {
+            let t0 = Double(i) / Double(steps)
+            let t1 = Double(i + 1) / Double(steps)
+            let p0 = canvasPoint(ShotTracerMath.point(on: arc, t: t0), size: size)
+            let p1 = canvasPoint(ShotTracerMath.point(on: arc, t: t1), size: size)
+            let width = CGFloat(ShotTracerMath.tracerStrokeWidth(t: (t0 + t1) / 2, base: Double(base)))
+
+            context.setShadow(offset: .zero, blur: 18, color: bloom.cgColor)
+            context.setStrokeColor(emerald.withAlphaComponent(0.55).cgColor)
+            context.setLineWidth(width * 2.6)
+            context.move(to: p0)
+            context.addLine(to: p1)
+            context.strokePath()
+
+            context.setShadow(offset: .zero, blur: 6, color: UIColor.white.withAlphaComponent(0.85).cgColor)
+            context.setStrokeColor(UIColor.white.cgColor)
+            context.setLineWidth(max(1.4, width * 0.42))
+            context.move(to: p0)
+            context.addLine(to: p1)
+            context.strokePath()
         }
-        context.setShadow(offset: .zero, blur: 12, color: UIColor(red: 1, green: 0.85, blue: 0.2, alpha: 0.95).cgColor)
-        UIColor(red: 1, green: 0.92, blue: 0.35, alpha: 1).setStroke()
-        path.lineWidth = 5
-        path.lineCapStyle = .round
-        path.stroke()
-        if progress > 0.45 {
-            let apex = CGPoint(x: arc.apex.x * size.width, y: arc.apex.y * size.height)
-            UIColor.white.setFill()
-            context.fillEllipse(in: CGRect(x: apex.x - 6, y: apex.y - 6, width: 12, height: 12))
+
+        if clamped > 0.45 {
+            let apex = canvasPoint(arc.apex, size: size)
+            context.setShadow(offset: .zero, blur: 8, color: bloom.cgColor)
+            context.setFillColor(UIColor.white.cgColor)
+            context.fillEllipse(in: CGRect(x: apex.x - 4.5, y: apex.y - 4.5, width: 9, height: 9))
         }
+
+        let pulse = ShotTracerMath.landingPulse(progress: clamped)
+        if pulse > 0 {
+            let land = canvasPoint(arc.end, size: size)
+            let radius = 7 + CGFloat(pulse) * 8
+            context.setShadow(offset: .zero, blur: 14, color: bloom.cgColor)
+            context.setStrokeColor(emerald.withAlphaComponent(0.35 + 0.5 * pulse).cgColor)
+            context.setLineWidth(2.2)
+            context.strokeEllipse(in: CGRect(x: land.x - radius, y: land.y - radius, width: radius * 2, height: radius * 2))
+            context.setFillColor(UIColor.white.cgColor)
+            context.fillEllipse(in: CGRect(x: land.x - 4, y: land.y - 4, width: 8, height: 8))
+        }
+        context.restoreGState()
+    }
+
+    private static func canvasPoint(_ point: TracePoint, size: CGSize) -> CGPoint {
+        CGPoint(x: point.x * size.width, y: point.y * size.height)
     }
 
     private static func pixelBufferFromImage(_ image: UIImage, size: CGSize) -> CVPixelBuffer? {

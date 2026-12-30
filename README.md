@@ -8,8 +8,8 @@ ParBuddy is an on-course companion for Meta Ray-Ban Display glasses. Glance at f
 - **iPhone round:** full-bleed satellite hole map, draggable fairway target, front/center/back color coding, one-thumb score sheet, GPS accuracy pill, simulated glasses HUD preview, and an 18-hole card with circle/square notation.
 - **Play:** search-as-you-type course cards, Quick Start, and recent rounds.
 - **Round setup:** visual tee cards, 18 / Front 9 / Back 9 / shotgun start, tracking toggles, yards or meters, keep-screen-on, glasses HUD mode, and voice yardage.
-- **Glasses:** simulated HUD preview for testing without hardware. Pairing asks before opening Meta AI.
-- **Shot clips:** explicit 8-second glasses camera recording, per-hole gallery, Shot Tracer overlay, Photos save.
+- **Glasses:** Through-the-Lens fairway HUD preview for testing without hardware. Pairing asks before opening Meta AI.
+- **Shot clips:** film a swing with the iPhone camera or import one from Photos, optional Meta glasses camera when hardware is connected, per-hole gallery, Shot Tracer overlay, Photos save.
 - **Offline:** rounds persist locally through force-kill and airplane mode. Live yardages are computed on the phone with Core Location.
 - **Worker:** course search + green coordinates. Demo maps work with zero paid keys, including Overpeck, Mosholu, and Van Cortlandt. Optional `GOLFKIT_API_KEY`. OSM fallback. No GPS breadcrumb uploads.
 

@@ -60,11 +60,15 @@
 	<key>NSBluetoothPeripheralUsageDescription</key>
 	<string>ParBuddy uses Bluetooth to connect to Meta Ray-Ban glasses.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>ParBuddy uses the camera so Mock Device Kit can simulate a glasses feed in Simulator.</string>
+	<string>ParBuddy uses the camera to record golf swings for Shot Tracer videos.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>ParBuddy uses the microphone when you record a golf swing video with this iPhone.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>ParBuddy uses your location on this iPhone to show front, center, and back yardages. Location is not uploaded as a GPS trail.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>ParBuddy uses the local network to stream shot clips from your glasses over Wi-Fi.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>ParBuddy uses your photo library so you can import golf swing videos for Shot Tracer.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>ParBuddy saves shot clips and tracer videos to Photos when you tap Save.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

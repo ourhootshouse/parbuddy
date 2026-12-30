@@ -12,12 +12,15 @@ struct GlassesHubView: View {
                         .font(.system(size: 34, weight: .heavy))
                         .foregroundStyle(PBTheme.ivory)
                     hardwareHero
-                    HUDPreviewCard(snapshot: session.previewSnapshot)
+                    GlassesHUDPreviewCard(
+                        snapshot: session.previewSnapshot,
+                        mode: $session.hudPreviewMode
+                    )
                     previewControls
                     simulateCard
                     pairCard
                     if session.permissionDenied {
-                        Text("Camera permission was denied. Recording stays off until you allow it. A demo clip can still be traced on this phone.")
+                        Text("Camera permission was denied. Recording stays off until you allow it. You can still film a swing with this iPhone or import one from Photos.")
                             .font(.system(size: 14, weight: .medium))
                             .foregroundStyle(PBTheme.amber)
                             .padding(14)
@@ -78,7 +81,7 @@ struct GlassesHubView: View {
 
     private var previewControls: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("HUD PREVIEW")
+            Text("TRY THE HUD")
                 .font(.system(size: 12, weight: .heavy))
                 .foregroundStyle(PBTheme.mute)
             HStack(spacing: 8) {
@@ -95,7 +98,7 @@ struct GlassesHubView: View {
 
     private var simulateCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SettingsRow(icon: "sparkles", title: "Simulate Glasses") {
+            SettingsRow(icon: "sparkles", title: "Preview HUD without glasses") {
                 Toggle("", isOn: Binding(
                     get: { session.glassesMode == .simulated },
                     set: { enabled in
@@ -105,7 +108,7 @@ struct GlassesHubView: View {
                 .labelsHidden()
                 .tint(PBTheme.emerald)
             }
-            Text("Turn this on to preview the glasses HUD on this iPhone and try shot clips without hardware.")
+            Text("This is a preview mode. It shows the glasses HUD on this iPhone so you can try Cycle Hole, Score Prompt, and Sleep / Wake without hardware. Tapping Pair Meta Ray-Ban Glasses pairs real hardware through the Meta AI app.")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(PBTheme.mute)
         }
