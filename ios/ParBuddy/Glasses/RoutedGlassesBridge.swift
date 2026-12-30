@@ -24,10 +24,10 @@ final class RoutedGlassesBridge: GlassesBridging {
         didSet { rebindCallbacks() }
     }
 
-    init(mode: GlassesHUDMode, live: GlassesBridging, mock: MockGlassesBridge = MockGlassesBridge()) {
+    init(mode: GlassesHUDMode, live: GlassesBridging, mock: MockGlassesBridge? = nil) {
         self.mode = mode
         self.live = live
-        self.mock = mock
+        self.mock = mock ?? MockGlassesBridge()
         rebindCallbacks()
     }
 
