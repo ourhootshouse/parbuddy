@@ -67,6 +67,8 @@
 	<string>ParBuddy uses the local network to stream shot clips from your glasses over Wi-Fi.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>ParBuddy saves shot clips and tracer videos to Photos when you tap Save.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>ParBuddy includes Meta Wearables SDK support for optional hands-free voice input with Meta Ray-Ban glasses.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_bonjour._tcp</string>
