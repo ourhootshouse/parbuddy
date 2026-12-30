@@ -84,7 +84,6 @@ targets:
         NSBonjourServices:
           - _bonjour._tcp
         UIBackgroundModes:
-          - processing
           - bluetooth-central
           - bluetooth-peripheral
           - audio

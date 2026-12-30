@@ -93,6 +93,9 @@ jobs:
               ],
           }
           errors = [f"{key}: {plist.get(key)!r}" for key, value in expected.items() if plist.get(key) != value]
+          modes = plist.get("UIBackgroundModes") or []
+          if "processing" in modes and not plist.get("BGTaskSchedulerPermittedIdentifiers"):
+              errors.append("UIBackgroundModes includes processing without BGTaskSchedulerPermittedIdentifiers")
           if errors:
               print("Generated Info.plist is missing App Store keys:")
               print("\n".join(errors))
