@@ -1,0 +1,156 @@
+import SwiftUI
+
+struct GlassesHubView: View {
+    @ObservedObject var session: RoundSession
+
+    var body: some View {
+        ZStack {
+            FairwayBackground()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Glasses")
+                        .font(.system(size: 34, weight: .heavy))
+                        .foregroundStyle(PBTheme.ivory)
+                    hardwareHero
+                    HUDPreviewCard(snapshot: session.previewSnapshot)
+                    previewControls
+                    simulateCard
+                    pairCard
+                    if session.permissionDenied {
+                        Text("Camera permission was denied. Recording stays off until you allow it. A demo clip can still be traced on this phone.")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(PBTheme.amber)
+                            .padding(14)
+                            .pbCard()
+                    }
+                }
+                .padding(18)
+            }
+        }
+        .onAppear { session.refreshPreviewSnapshot() }
+    }
+
+    private var hardwareHero: some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: "eyeglasses")
+                .font(.system(size: 26, weight: .bold))
+                .foregroundStyle(PBTheme.emerald)
+                .frame(width: 58, height: 58)
+                .background(PBTheme.emerald.opacity(0.14), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Meta Ray-Ban Display")
+                    .font(.system(size: 20, weight: .heavy))
+                    .foregroundStyle(PBTheme.ivory)
+                statusPill
+                Text("Glance hole, par, and back / center / front yardage. The HUD sleeps between shots so it stays out of your sightline.")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(PBTheme.mute)
+            }
+        }
+        .padding(16)
+        .pbCard()
+    }
+
+    private var statusPill: some View {
+        Text(statusLabel)
+            .font(.system(size: 12, weight: .bold))
+            .foregroundStyle(statusColor)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(statusColor.opacity(0.16), in: Capsule())
+    }
+
+    private var statusLabel: String {
+        switch session.glassesMode {
+        case .simulated: return "Simulated HUD Active"
+        case .live: return session.glasses.isConnected ? "Connected" : "Not Paired"
+        case .off: return "Not Paired"
+        }
+    }
+
+    private var statusColor: Color {
+        switch session.glassesMode {
+        case .simulated: return PBTheme.amber
+        case .live: return session.glasses.isConnected ? PBTheme.emerald : PBTheme.mute
+        case .off: return PBTheme.mute
+        }
+    }
+
+    private var previewControls: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("HUD PREVIEW")
+                .font(.system(size: 12, weight: .heavy))
+                .foregroundStyle(PBTheme.mute)
+            HStack(spacing: 8) {
+                previewButton("Cycle Hole") { session.cyclePreviewHole() }
+                previewButton("Score Prompt") { session.previewScorePrompt() }
+                previewButton(session.previewSnapshot.sleeping ? "Wake HUD" : "Sleep HUD") {
+                    session.togglePreviewSleep()
+                }
+            }
+        }
+        .padding(16)
+        .pbCard()
+    }
+
+    private var simulateCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SettingsRow(icon: "sparkles", title: "Simulate Glasses") {
+                Toggle("", isOn: Binding(
+                    get: { session.glassesMode == .simulated },
+                    set: { enabled in
+                        session.setGlassesMode(enabled ? .simulated : .off)
+                    }
+                ))
+                .labelsHidden()
+                .tint(PBTheme.emerald)
+            }
+            Text("Turn this on to preview the glasses HUD on this iPhone and try shot clips without hardware.")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(PBTheme.mute)
+        }
+        .padding(16)
+        .pbCard()
+    }
+
+    private var pairCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("PAIR HARDWARE")
+                .font(.system(size: 12, weight: .heavy))
+                .foregroundStyle(PBTheme.mute)
+            Text(session.glassesStatus)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(PBTheme.ivory)
+            PrimaryCTA(title: "Pair Meta Ray-Ban Glasses", icon: "eyeglasses") {
+                session.requestPairing()
+            }
+            Button {
+                PBHaptics.tap()
+                session.speakYardage(force: true)
+            } label: {
+                Text("Speak yardage")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(PBTheme.ivory)
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .background(PBTheme.interactive, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .buttonStyle(PressableButtonStyle())
+        }
+        .padding(16)
+        .pbCard()
+    }
+
+    private func previewButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button {
+            PBHaptics.tap()
+            action()
+        } label: {
+            Text(title)
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(PBTheme.ivory)
+                .frame(maxWidth: .infinity, minHeight: 40)
+                .background(PBTheme.interactive, in: Capsule())
+        }
+        .buttonStyle(PressableButtonStyle())
+    }
+}

@@ -22,8 +22,13 @@ struct ScorecardView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
                             HStack {
-                                Text(round.course.name)
-                                    .font(.system(size: 22, weight: .heavy))
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(round.course.name)
+                                        .font(.system(size: 22, weight: .heavy))
+                                    Text("\(round.teeName) tees")
+                                        .font(.system(size: 13, weight: .medium))
+                                        .foregroundStyle(PBTheme.mute)
+                                }
                                 Spacer()
                                 ToParBadge(text: toPar)
                             }
@@ -92,7 +97,7 @@ struct ScorecardView: View {
                 )
                 scoreRow(holes: holes, round: round, totals: totals)
             }
-            .background(PBTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .pbCard()
         }
     }
 
@@ -146,8 +151,21 @@ struct ScorecardView: View {
     }
 
     private var legend: some View {
-        Text("◎ Eagle or better    ○ Birdie    4 Par    □ Bogey    ▣ Double+")
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(PBTheme.mute)
+        HStack(spacing: 10) {
+            legendItem("circle.circle", "Eagle+", PBTheme.amber)
+            legendItem("circle", "Birdie", PBTheme.emerald)
+            legendItem("square", "Bogey", PBTheme.coral)
+            legendItem("square.inset.filled", "Double+", PBTheme.coral)
+        }
+        .font(.system(size: 12, weight: .medium))
+        .foregroundStyle(PBTheme.mute)
+    }
+
+    private func legendItem(_ icon: String, _ title: String, _ color: Color) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon)
+                .foregroundStyle(color)
+            Text(title)
+        }
     }
 }

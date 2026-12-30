@@ -18,22 +18,49 @@ final class RoundSession: ObservableObject {
     @Published var permissionDenied = false
     @Published var waypoint: LatLon?
     @Published var waypointMoved = false
+    @Published var glassesMode: GlassesHUDMode
+    @Published var voiceAnnouncementsEnabled: Bool
+    @Published var hudPreviewVisible = true
+    @Published var showPairingConfirmation = false
+    @Published var previewSnapshot = HUDSnapshot(
+        hole: 7, par: 4, center: "152", back: "▲ 168", front: "▼ 141",
+        toPar: "E", recording: false, sleeping: false, gpsWarning: false
+    )
+    @Published var previewHole = 7
 
     let store: RoundStore
     let location = LocationService()
     let speaker = YardageSpeaker()
     let glasses: GlassesBridging
+    private let router: RoutedGlassesBridge?
     private var advance: HoleAdvanceEngine
     private var hudSleepTask: Task<Void, Never>?
     private var locationTask: Task<Void, Never>?
+    private let defaults: UserDefaults
 
-    init(store: RoundStore = .applicationSupport(), glasses: GlassesBridging? = nil) {
+    init(
+        store: RoundStore = .applicationSupport(),
+        glasses: GlassesBridging? = nil,
+        defaults: UserDefaults = .standard
+    ) {
         self.store = store
-        #if targetEnvironment(simulator)
-        self.glasses = glasses ?? MockGlassesBridge()
-        #else
-        self.glasses = glasses ?? DATGlassesBridge()
-        #endif
+        self.defaults = defaults
+        let storedMode = GlassesHUDMode(rawValue: defaults.string(forKey: Self.glassesModeKey) ?? "") ?? .simulated
+        self.glassesMode = storedMode
+        self.voiceAnnouncementsEnabled = defaults.object(forKey: Self.voiceKey) as? Bool ?? true
+        if let glasses {
+            self.glasses = glasses
+            self.router = nil
+        } else {
+            #if targetEnvironment(simulator)
+            let live: GlassesBridging = MockGlassesBridge()
+            #else
+            let live: GlassesBridging = DATGlassesBridge()
+            #endif
+            let routed = RoutedGlassesBridge(mode: storedMode, live: live)
+            self.router = routed
+            self.glasses = routed
+        }
         self.advance = HoleAdvanceEngine()
         self.history = store.loadRounds()
         self.round = store.loadActiveRound()
@@ -42,22 +69,54 @@ final class RoundSession: ObservableObject {
             advance.manualOverride(to: round.currentHole)
             applyIdleTimer()
             resetWaypoint()
+            glassesMode = round.resolvedSettings.glassesHUDMode
+            voiceAnnouncementsEnabled = round.resolvedSettings.voiceYardageAnnouncements
+            router?.setMode(glassesMode)
         }
         self.glasses.configure()
-        self.glasses.onWake = { [weak self] in self?.wakeHUD() }
-        self.glasses.onCaptureGesture = { [weak self] in
-            Task { await self?.recordShotClip() }
-        }
-        self.glasses.onScoreNudge = { [weak self] delta in
-            self?.handleGlassesScoreNudge(delta)
-        }
-        self.glasses.onScoreConfirm = { [weak self] in
-            self?.handleGlassesScoreConfirm()
-        }
-        self.glasses.onScorePrompt = { [weak self] in
-            self?.beginScorePromptForCurrentHole()
+        bindGlassesCallbacks()
+        if glassesMode == .simulated {
+            Task { await self.glasses.connect() }
         }
         startLocationPump()
+        refreshPreviewSnapshot()
+    }
+
+    private static let glassesModeKey = "parbuddy.glassesHUDMode"
+    private static let voiceKey = "parbuddy.voiceYardageAnnouncements"
+
+    var glassesConnectionState: GlassesConnectionState {
+        switch glassesMode {
+        case .off:
+            return .offline
+        case .simulated:
+            return .simulated
+        case .live:
+            return glasses.isConnected ? .connected : .offline
+        }
+    }
+
+    var defaultRoundSettings: RoundSettings {
+        RoundSettings(
+            glassesHUDMode: glassesMode,
+            voiceYardageAnnouncements: voiceAnnouncementsEnabled
+        )
+    }
+
+    func bindGlassesCallbacks() {
+        glasses.onWake = { [weak self] in self?.wakeHUD() }
+        glasses.onCaptureGesture = { [weak self] in
+            Task { await self?.recordShotClip() }
+        }
+        glasses.onScoreNudge = { [weak self] delta in
+            self?.handleGlassesScoreNudge(delta)
+        }
+        glasses.onScoreConfirm = { [weak self] in
+            self?.handleGlassesScoreConfirm()
+        }
+        glasses.onScorePrompt = { [weak self] in
+            self?.beginScorePromptForCurrentHole()
+        }
     }
 
     var currentHole: HoleGeometry? {
@@ -89,7 +148,7 @@ final class RoundSession: ObservableObject {
     }
 
     func startRound(course: CourseDetail, teeId: String) {
-        startRound(course: course, setup: RoundSetup(teeId: teeId))
+        startRound(course: course, setup: RoundSetup(teeId: teeId, settings: defaultRoundSettings))
     }
 
     func startRound(course: CourseDetail, setup: RoundSetup) {
@@ -117,7 +176,15 @@ final class RoundSession: ObservableObject {
         location.start()
         applyIdleTimer()
         resetWaypoint()
-        Task { await glasses.connect() }
+        glassesMode = setup.settings.glassesHUDMode
+        voiceAnnouncementsEnabled = setup.settings.voiceYardageAnnouncements
+        persistGlassesPreferences()
+        router?.setMode(glassesMode)
+        if glassesMode == .simulated {
+            Task { await glasses.connect() }
+        } else if glassesMode == .live, !glasses.requiresPairingConfirmation {
+            Task { await glasses.connect() }
+        }
         wakeHUD()
     }
 
@@ -292,9 +359,135 @@ final class RoundSession: ObservableObject {
         round?.scores.first(where: { $0.hole == hole })?.strokes
     }
 
-    func speakYardage() {
-        guard let hole = currentHole else { return }
+    func speakYardage(force: Bool = false) {
+        guard force || voiceAnnouncementsEnabled else { return }
+        guard let hole = currentHole else {
+            speaker.speak("Simulated glasses HUD. Hole \(previewSnapshot.hole), par \(previewSnapshot.par). \(previewSnapshot.center) to the center.")
+            return
+        }
         speaker.speakYardage(hole: hole.number, par: hole.par, center: yardage.center, toPar: toParText, unit: distanceUnit)
+    }
+
+    func setGlassesMode(_ mode: GlassesHUDMode) {
+        glassesMode = mode
+        persistGlassesPreferences()
+        router?.setMode(mode)
+        hudPreviewVisible = mode == .simulated
+        if var round {
+            var settings = round.resolvedSettings
+            settings.glassesHUDMode = mode
+            round.settings = settings
+            self.round = round
+            persist()
+        }
+        if mode == .simulated {
+            Task { await glasses.connect() }
+        }
+        refreshPreviewSnapshot()
+        glassesStatus = glasses.statusText
+        wakeHUD()
+    }
+
+    func setVoiceAnnouncementsEnabled(_ enabled: Bool) {
+        voiceAnnouncementsEnabled = enabled
+        persistGlassesPreferences()
+        if var round {
+            var settings = round.resolvedSettings
+            settings.voiceYardageAnnouncements = enabled
+            round.settings = settings
+            self.round = round
+            persist()
+        }
+    }
+
+    func requestPairing() {
+        if glasses.requiresPairingConfirmation || glassesMode != .live {
+            showPairingConfirmation = true
+            return
+        }
+        Task { await glasses.connect(); glassesStatus = glasses.statusText }
+    }
+
+    func confirmPairing() async {
+        showPairingConfirmation = false
+        setGlassesMode(.live)
+        await glasses.beginRegistration()
+        glassesStatus = glasses.statusText
+    }
+
+    func useSimulatedGlassesInstead() {
+        showPairingConfirmation = false
+        setGlassesMode(.simulated)
+    }
+
+    func toggleSimulatedGlasses() {
+        setGlassesMode(glassesMode == .simulated ? .off : .simulated)
+    }
+
+    func cyclePreviewHole() {
+        previewHole = previewHole >= 18 ? 1 : previewHole + 1
+        previewSnapshot.scorePromptHole = nil
+        previewSnapshot.scorePromptPar = nil
+        previewSnapshot.scorePromptStrokes = nil
+        previewSnapshot.sleeping = false
+        refreshPreviewSnapshot()
+        wakeHUD()
+    }
+
+    func previewScorePrompt() {
+        previewSnapshot.sleeping = false
+        previewSnapshot.scorePromptHole = currentHole?.number ?? previewHole
+        previewSnapshot.scorePromptPar = currentHole?.par ?? 4
+        previewSnapshot.scorePromptStrokes = pendingScore ?? currentHole?.par ?? 4
+        Task { await glasses.sendScorePrompt(hole: previewSnapshot.scorePromptHole ?? 7, par: previewSnapshot.scorePromptPar ?? 4, strokes: previewSnapshot.scorePromptStrokes ?? 4) }
+    }
+
+    func togglePreviewSleep() {
+        if hudSleeping || previewSnapshot.sleeping {
+            previewSnapshot.sleeping = false
+            wakeHUD()
+        } else {
+            hudSleeping = true
+            previewSnapshot.sleeping = true
+            Task { await glasses.sleepHUD() }
+        }
+    }
+
+    func refreshPreviewSnapshot() {
+        if let hole = currentHole {
+            previewSnapshot = HUDSnapshot(
+                hole: hole.number,
+                par: hole.par,
+                center: yardage.isStale ? "—" : "\(yardage.center ?? 0)",
+                back: yardage.isStale ? "Back —" : "▲ \(yardage.back ?? 0)",
+                front: yardage.isStale ? "Front —" : "▼ \(yardage.front ?? 0)",
+                toPar: toParText,
+                recording: isRecording,
+                sleeping: hudSleeping,
+                gpsWarning: yardage.isStale,
+                scorePromptHole: pendingScoreHole,
+                scorePromptPar: pendingScoreHole.flatMap { number in hole(number: number)?.par },
+                scorePromptStrokes: pendingScore,
+                unit: distanceUnit
+            )
+            previewHole = hole.number
+            return
+        }
+        let center = 152 - ((previewHole - 7) * 3)
+        previewSnapshot.hole = previewHole
+        previewSnapshot.par = previewHole.isMultiple(of: 3) ? 5 : (previewHole.isMultiple(of: 5) ? 3 : 4)
+        previewSnapshot.center = "\(max(center, 92))"
+        previewSnapshot.back = "▲ \(max(center + 16, 108))"
+        previewSnapshot.front = "▼ \(max(center - 11, 81))"
+        previewSnapshot.toPar = "E"
+        previewSnapshot.recording = false
+        previewSnapshot.gpsWarning = false
+        previewSnapshot.unit = .yards
+    }
+
+    private func persistGlassesPreferences() {
+        defaults.set(glassesMode.rawValue, forKey: Self.glassesModeKey)
+        defaults.set(voiceAnnouncementsEnabled, forKey: Self.voiceKey)
     }
 
     func recordShotClip() async {
@@ -414,6 +607,7 @@ final class RoundSession: ObservableObject {
         }
         recenterWaypointIfNeeded()
         glassesStatus = glasses.statusText
+        refreshPreviewSnapshot()
         if !hudSleeping {
             Task { await pushHUD() }
         }
@@ -440,6 +634,7 @@ final class RoundSession: ObservableObject {
             unit: distanceUnit
         )
         await glasses.sendHUD(snapshot)
+        previewSnapshot = snapshot
         if glasses.supportsDisplay == false {
             glassesStatus = "Voice fallback · \(glasses.statusText)"
         }

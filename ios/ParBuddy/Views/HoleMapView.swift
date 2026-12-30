@@ -15,23 +15,19 @@ struct HoleMapView: View {
                     if let waypoint = session.waypoint {
                         let way = waypoint.coordinate
                         MapPolyline(coordinates: [playerCoord, way])
-                            .stroke(.white, lineWidth: 3)
+                            .stroke(Color.white.opacity(0.92), lineWidth: 3)
                         MapPolyline(coordinates: [way, pin])
-                            .stroke(.white, lineWidth: 3)
+                            .stroke(Color.white.opacity(0.92), lineWidth: 3)
                         if let split = session.targetSplit {
                             Annotation("Carry", coordinate: GeoMath.midpoint(player, waypoint).coordinate) {
-                                DistanceBubble(value: split.playerToWaypoint)
+                                DistanceBubble(value: split.playerToWaypoint, unit: split.unit)
                             }
                             Annotation("Approach", coordinate: GeoMath.midpoint(waypoint, hole.green.center).coordinate) {
-                                DistanceBubble(value: split.waypointToPin)
+                                DistanceBubble(value: split.waypointToPin, unit: split.unit)
                             }
                         }
                         Annotation("Target", coordinate: way) {
-                            Circle()
-                                .fill(.white)
-                                .frame(width: 22, height: 22)
-                                .overlay(Circle().stroke(Color.black.opacity(0.35), lineWidth: 1))
-                                .shadow(radius: 2)
+                            TargetReticle()
                                 .gesture(
                                     DragGesture(coordinateSpace: .global)
                                         .onChanged { value in
@@ -44,19 +40,20 @@ struct HoleMapView: View {
                     }
                     Annotation("Player", coordinate: playerCoord) {
                         Circle()
-                            .fill(Color.red)
+                            .fill(PBTheme.coral)
                             .frame(width: 16, height: 16)
                             .overlay(Circle().stroke(.white, lineWidth: 2))
+                            .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
                     }
                     Annotation("Pin", coordinate: pin) {
                         Image(systemName: "flag.fill")
                             .font(.system(size: 18, weight: .bold))
-                            .foregroundStyle(.yellow)
-                            .shadow(radius: 2)
+                            .foregroundStyle(PBTheme.amber)
+                            .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
                     }
                 }
             }
-            .mapStyle(.imagery(elevation: .flat))
+            .mapStyle(.imagery(elevation: .realistic))
             .onTapGesture { location in
                 if let coordinate = proxy.convert(location, from: .local) {
                     session.moveWaypoint(to: LatLon(lat: coordinate.latitude, lon: coordinate.longitude))
@@ -86,13 +83,39 @@ struct HoleMapView: View {
 
 private struct DistanceBubble: View {
     let value: Int
+    var unit: DistanceUnit = .yards
+
     var body: some View {
         Text("\(value)")
-            .font(.pbNumber(16, weight: .heavy))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(Color.black.opacity(0.72), in: Capsule())
+            .font(.pbNumber(15, weight: .heavy))
+            .foregroundStyle(PBTheme.ivory)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(Color.black.opacity(0.78), in: Capsule())
+            .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
+            .accessibilityLabel("\(value) \(unit.abbreviation)")
+    }
+}
+
+private struct TargetReticle: View {
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(Color.white, lineWidth: 2)
+                .frame(width: 28, height: 28)
+            Circle()
+                .fill(PBTheme.emerald)
+                .frame(width: 10, height: 10)
+            Rectangle()
+                .fill(Color.white)
+                .frame(width: 2, height: 34)
+            Rectangle()
+                .fill(Color.white)
+                .frame(width: 34, height: 2)
+        }
+        .shadow(color: .black.opacity(0.4), radius: 3, y: 1)
+        .frame(width: 44, height: 44)
+        .contentShape(Rectangle())
     }
 }
 

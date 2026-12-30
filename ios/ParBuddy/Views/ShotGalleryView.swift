@@ -10,33 +10,49 @@ struct ShotGalleryView: View {
         NavigationStack {
             ZStack {
                 FairwayBackground()
-                ScrollView {
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                        ForEach(session.round?.clips ?? []) { clip in
-                            Button { selected = clip } label: {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    RoundedRectangle(cornerRadius: 14)
-                                        .fill(PBTheme.card)
-                                        .frame(height: 120)
-                                        .overlay(
-                                            Image(systemName: "play.circle.fill")
-                                                .font(.system(size: 32))
-                                                .foregroundStyle(PBTheme.emerald)
-                                        )
-                                    Text("Hole \(clip.hole)")
-                                        .font(.pbNumber(16, weight: .bold))
-                                        .foregroundStyle(PBTheme.ivory)
-                                    if clip.tracerFileName != nil {
-                                        Text("Traced")
-                                            .font(.system(size: 12, weight: .bold))
-                                            .foregroundStyle(PBTheme.amber)
+                if (session.round?.clips ?? []).isEmpty {
+                    EmptyStateCard(
+                        icon: "video.fill",
+                        title: "No shot clips yet",
+                        message: session.isRecording
+                            ? "Recording \(session.recordingRemaining)s…"
+                            : "Tap Clip during a round to capture an 8-second swing, then trace the ball on this iPhone."
+                    )
+                    .padding(18)
+                } else {
+                    ScrollView {
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                            ForEach(session.round?.clips ?? []) { clip in
+                                Button {
+                                    PBHaptics.tap()
+                                    selected = clip
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                            .fill(PBTheme.interactive)
+                                            .frame(height: 120)
+                                            .overlay(
+                                                Image(systemName: "play.circle.fill")
+                                                    .font(.system(size: 32))
+                                                    .foregroundStyle(PBTheme.emerald)
+                                            )
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                                    .stroke(PBTheme.hairline, lineWidth: 1)
+                                            )
+                                        Text("Hole \(clip.hole)")
+                                            .font(.pbNumber(16, weight: .bold))
+                                            .foregroundStyle(PBTheme.ivory)
+                                        if clip.tracerFileName != nil {
+                                            MetaPill(text: "Traced", tint: PBTheme.amber)
+                                        }
                                     }
                                 }
+                                .buttonStyle(PressableButtonStyle())
                             }
-                            .buttonStyle(.plain)
                         }
+                        .padding(16)
                     }
-                    .padding(16)
                 }
             }
             .navigationTitle("Shot clips")
@@ -60,25 +76,25 @@ struct ClipDetailView: View {
         NavigationStack {
             ZStack {
                 Color.black.ignoresSafeArea()
-                VStack {
+                VStack(spacing: 14) {
                     if let player {
                         VideoPlayer(player: player)
                             .frame(maxHeight: 420)
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }
                     if manualMode {
                         Text("Tap launch, apex, then landing")
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(PBTheme.amber)
                     }
-                    HStack {
-                        Button(tracing ? "Tracing…" : "Trace Shot") {
+                    HStack(spacing: 8) {
+                        galleryAction(tracing ? "Tracing…" : "Trace Shot") {
                             Task { await trace(manual: nil) }
                         }
                         .disabled(tracing)
-                        Button("Adjust arc") { manualMode = true; seeds = [] }
-                        Button("Save") { Task { await session.saveClipToPhotos(clip) } }
+                        galleryAction("Adjust arc") { manualMode = true; seeds = [] }
+                        galleryAction("Save") { Task { await session.saveClipToPhotos(clip) } }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(PBTheme.emerald)
                     Spacer()
                 }
                 .padding()
@@ -97,6 +113,20 @@ struct ClipDetailView: View {
                 }
             )
         }
+    }
+
+    private func galleryAction(_ title: String, action: @escaping () -> Void) -> some View {
+        Button {
+            PBHaptics.tap()
+            action()
+        } label: {
+            Text(title)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(PBTheme.canvas)
+                .frame(maxWidth: .infinity, minHeight: 42)
+                .background(PBTheme.emerald, in: Capsule())
+        }
+        .buttonStyle(PressableButtonStyle())
     }
 
     private func trace(manual: [CGPoint]?) async {

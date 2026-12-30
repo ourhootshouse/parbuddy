@@ -20,9 +20,15 @@ final class MockGlassesBridge: GlassesBridging {
         _ = DeepLinkValidator.isValidMetaCallback(url)
     }
 
+    var requiresPairingConfirmation: Bool { false }
+
     func connect() async {
         isConnected = true
-        statusText = "Mock Ray-Ban Display ready"
+        statusText = "Simulated HUD Active"
+    }
+
+    func beginRegistration() async {
+        await connect()
     }
 
     func sendHUD(_ snapshot: HUDSnapshot) async {

@@ -22,23 +22,25 @@ struct CourseAPI {
 
     func search(query: String) async -> [CourseSummary] {
         let bundled = bundledSummaries(matching: query)
-        var remote: [CourseSummary] = []
+        let remote = await remoteSearch(query: query)
+        return CourseSearch.merge(bundled: bundled, remote: remote)
+    }
+
+    func remoteSearch(query: String) async -> [CourseSummary] {
         var components = URLComponents(url: baseURL.appendingPathComponent("v1/courses"), resolvingAgainstBaseURL: false)
         if !query.isEmpty {
             components?.queryItems = [URLQueryItem(name: "q", value: query)]
         }
-        if let url = components?.url {
-            do {
-                let (data, response) = try await URLSession.shared.data(from: url)
-                if let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
-                    remote = (try? JSONDecoder().decode(SearchResponse.self, from: data))?.courses ?? []
-                }
-            } catch {
-                remote = []
+        guard let url = components?.url else { return [] }
+        do {
+            let (data, response) = try await URLSession.shared.data(from: url)
+            if let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
+                return (try? JSONDecoder().decode(SearchResponse.self, from: data))?.courses ?? []
             }
+        } catch {
+            return []
         }
-        var seen = Set<String>()
-        return (bundled + remote).filter { seen.insert($0.id).inserted }
+        return []
     }
 
     func course(id: String) async throws -> CourseDetail {
@@ -52,19 +54,17 @@ struct CourseAPI {
     }
 
     func bundledSummaries(matching query: String) -> [CourseSummary] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return bundledCourses()
-            .filter { q.isEmpty || $0.name.lowercased().contains(q) || ($0.city ?? "").lowercased().contains(q) }
-            .map {
-                CourseSummary(
-                    id: $0.id,
-                    name: $0.name,
-                    city: $0.city,
-                    location: $0.location,
-                    source: $0.source,
-                    holeCount: $0.holes.count
-                )
-            }
+        let summaries = bundledCourses().map {
+            CourseSummary(
+                id: $0.id,
+                name: $0.name,
+                city: $0.city,
+                location: $0.location,
+                source: $0.source,
+                holeCount: $0.holes.count
+            )
+        }
+        return CourseSearch.filter(summaries, query: query)
     }
 
     func bundledCourse(id: String) -> CourseDetail? {

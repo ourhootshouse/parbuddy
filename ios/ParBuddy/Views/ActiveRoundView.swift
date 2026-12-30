@@ -6,7 +6,9 @@ struct ActiveRoundView: View {
     @State private var showScorecard = false
     @State private var showGallery = false
     @State private var showScore = false
+    @State private var showEndConfirm = false
     @State private var recenterToken = 0
+    @State private var hudOffset: CGSize = .zero
 
     var body: some View {
         ZStack {
@@ -15,15 +17,20 @@ struct ActiveRoundView: View {
                 VStack(spacing: 0) {
                     topBar(round: round, hole: hole)
                     Spacer()
-                    HStack(alignment: .bottom) {
+                    HStack(alignment: .bottom, spacing: 12) {
                         yardageModule
                         Spacer()
                         scoreModule
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 18)
+                    .padding(.horizontal, 14)
+                    actionDock
+                        .padding(.horizontal, 14)
+                        .padding(.top, 10)
+                        .padding(.bottom, 16)
                 }
-                rightActions
+                if session.glassesMode == .simulated, session.hudPreviewVisible {
+                    hudOverlay
+                }
             }
         }
         .sheet(isPresented: $showScorecard) {
@@ -35,6 +42,10 @@ struct ActiveRoundView: View {
         .sheet(isPresented: $showScore) {
             ScoreEntrySheet(session: session)
                 .presentationDetents([.medium, .large])
+        }
+        .confirmationDialog("End this round?", isPresented: $showEndConfirm, titleVisibility: .visible) {
+            Button("End Round", role: .destructive) { session.finishRound() }
+            Button("Keep Playing", role: .cancel) {}
         }
         .onAppear { session.applyIdleTimer() }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
@@ -51,97 +62,169 @@ struct ActiveRoundView: View {
     private func topBar(round: GolfRound, hole: HoleGeometry) -> some View {
         let yards = GeoMath.displayHoleYards(hole.yards, unit: session.distanceUnit)
         return HStack(spacing: 10) {
-            Button { session.stepHole(-1) } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 16, weight: .bold))
-            }
-            VStack(spacing: 2) {
+            holeStepButton("chevron.left") { session.stepHole(-1) }
+            VStack(spacing: 3) {
                 Text("Hole \(hole.number) · Par \(hole.par) · \(yards.map(String.init) ?? "—") \(session.distanceUnit.abbreviation)")
                     .font(.pbNumber(15, weight: .heavy))
                 GPSAccuracyPill(yardage: session.yardage)
             }
-            Button { session.stepHole(1) } label: {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 16, weight: .bold))
+            .frame(maxWidth: .infinity)
+            holeStepButton("chevron.right") { session.stepHole(1) }
+            Menu {
+                Button("Recenter map") { recenterToken += 1 }
+                Button("Shot clips") { showGallery = true }
+                Button("Scorecard") { showScorecard = true }
+                Button("End Round", role: .destructive) { showEndConfirm = true }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(PBTheme.ivory)
+                    .frame(width: 36, height: 36)
             }
         }
         .foregroundStyle(PBTheme.ivory)
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .background(PBTheme.overlay, in: Capsule())
-        .padding(.top, 10)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().stroke(PBTheme.hairline, lineWidth: 1))
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
     }
 
     private var yardageModule: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            yardageRow(symbol: "▲", value: session.yardage.back, color: PBTheme.backGreen, hero: false)
-            yardageRow(symbol: "▬", value: session.yardage.center, color: PBTheme.centerYellow, hero: true)
-            yardageRow(symbol: "▼", value: session.yardage.front, color: PBTheme.frontRed, hero: false)
+        VStack(alignment: .leading, spacing: 6) {
+            yardageRow(symbol: "▲", label: "Back", value: session.yardage.back, color: PBTheme.emerald, hero: false)
+            yardageRow(symbol: "●", label: "Center", value: session.yardage.center, color: PBTheme.amber, hero: true)
+            yardageRow(symbol: "▼", label: "Front", value: session.yardage.front, color: PBTheme.coral, hero: false)
         }
         .padding(12)
-        .background(PBTheme.overlay, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .onTapGesture { session.speakYardage() }
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(PBTheme.hairline, lineWidth: 1)
+        )
+        .onTapGesture {
+            PBHaptics.tap()
+            session.speakYardage()
+        }
     }
 
-    private func yardageRow(symbol: String, value: Int?, color: Color, hero: Bool) -> some View {
+    private func yardageRow(symbol: String, label: String, value: Int?, color: Color, hero: Bool) -> some View {
         HStack(spacing: 8) {
             Text(symbol)
                 .font(.system(size: hero ? 16 : 13, weight: .bold))
                 .foregroundStyle(color)
-                .frame(width: 18)
-            Text(session.yardage.isStale ? "—" : "\(value ?? 0)")
-                .font(.pbNumber(hero ? 32 : 20, weight: .heavy))
-                .foregroundStyle(color)
+                .frame(width: 16)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(label.uppercased())
+                    .font(.system(size: 9, weight: .heavy))
+                    .foregroundStyle(color.opacity(0.85))
+                Text(session.yardage.isStale ? "—" : "\(value ?? 0)")
+                    .font(.pbNumber(hero ? 34 : 22, weight: .heavy))
+                    .foregroundStyle(color)
+            }
         }
     }
 
     private var scoreModule: some View {
         VStack(alignment: .trailing, spacing: 8) {
-            Text(session.toParText)
-                .font(.pbNumber(22, weight: .heavy))
-                .foregroundStyle(PBTheme.ivory)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(PBTheme.overlay, in: Capsule())
+            ToParBadge(text: session.toParText)
             Button {
+                PBHaptics.confirm()
                 session.beginScorePromptForCurrentHole()
                 showScore = true
             } label: {
-                Text("Add Score")
+                Text("+ Score")
                     .font(.system(size: 16, weight: .heavy))
-                    .foregroundStyle(PBTheme.slate)
+                    .foregroundStyle(PBTheme.canvas)
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
+                    .frame(minHeight: 44)
                     .background(PBTheme.emerald, in: Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle())
         }
     }
 
-    private var rightActions: some View {
-        VStack(spacing: 10) {
-            Spacer()
-            fab(session.isRecording ? "\(session.recordingRemaining)" : "REC", fill: session.isRecording ? PBTheme.coral : PBTheme.overlay) {
+    private var actionDock: some View {
+        HStack(spacing: 8) {
+            dockButton(
+                session.isRecording ? "\(session.recordingRemaining)" : "Clip",
+                icon: session.isRecording ? "record.circle" : "video.fill",
+                fill: session.isRecording ? PBTheme.coral : PBTheme.interactive
+            ) {
                 Task { await session.recordShotClip() }
+                showGallery = true
             }
-            fab("Card", fill: PBTheme.overlay) { showScorecard = true }
-            fab("Shots", fill: PBTheme.overlay) { showGallery = true }
-            fab("⌖", fill: PBTheme.overlay) { recenterToken += 1 }
-            Spacer().frame(height: 150)
+            dockButton("HUD", icon: "eyeglasses", fill: session.glassesMode == .simulated ? PBTheme.emerald.opacity(0.28) : PBTheme.interactive) {
+                if session.glassesMode == .off {
+                    session.setGlassesMode(.simulated)
+                } else {
+                    session.hudPreviewVisible.toggle()
+                }
+            }
+            dockButton("Card", icon: "list.clipboard.fill", fill: PBTheme.interactive) {
+                showScorecard = true
+            }
+            dockButton("Speak", icon: "speaker.wave.2.fill", fill: PBTheme.interactive) {
+                session.speakYardage()
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .trailing)
-        .padding(.trailing, 12)
+        .padding(8)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().stroke(PBTheme.hairline, lineWidth: 1))
     }
 
-    private func fab(_ title: String, fill: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 13, weight: .heavy))
-                .foregroundStyle(PBTheme.ivory)
-                .frame(width: 52, height: 52)
-                .background(fill, in: Circle())
+    private var hudOverlay: some View {
+        VStack {
+            HStack {
+                Spacer()
+                HUDPreviewCard(snapshot: session.previewSnapshot, compact: true)
+                    .frame(width: 168)
+                    .offset(hudOffset)
+                    .gesture(
+                        DragGesture()
+                            .onChanged { hudOffset = $0.translation }
+                    )
+                    .onTapGesture {
+                        session.hudPreviewVisible = false
+                    }
+                    .padding(.top, 78)
+                    .padding(.trailing, 12)
+            }
+            Spacer()
         }
-        .buttonStyle(.plain)
+        .allowsHitTesting(true)
+    }
+
+    private func holeStepButton(_ icon: String, action: @escaping () -> Void) -> some View {
+        Button {
+            PBHaptics.tap()
+            action()
+        } label: {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .bold))
+                .frame(width: 36, height: 36)
+                .background(PBTheme.interactive.opacity(0.7), in: Circle())
+        }
+        .buttonStyle(PressableButtonStyle())
+    }
+
+    private func dockButton(_ title: String, icon: String, fill: Color, action: @escaping () -> Void) -> some View {
+        Button {
+            PBHaptics.tap()
+            action()
+        } label: {
+            VStack(spacing: 3) {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .bold))
+                Text(title)
+                    .font(.system(size: 11, weight: .bold))
+            }
+            .foregroundStyle(PBTheme.ivory)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(fill, in: Capsule())
+        }
+        .buttonStyle(PressableButtonStyle())
     }
 }
 
@@ -154,86 +237,93 @@ struct ScoreEntrySheet: View {
         let score = hole.flatMap { h in session.round?.scores.first(where: { $0.hole == h.number }) }
         let settings = session.round?.resolvedSettings ?? RoundSettings()
         NavigationStack {
-            VStack(spacing: 16) {
-                HStack(spacing: 10) {
-                    ThumbButton(title: "−") { session.nudgeScore(-1) }
-                    VStack(spacing: 2) {
-                        Text(session.pendingScoreHole.map { "H\($0) SCORE" } ?? "SCORE")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(PBTheme.mute)
-                        Text("\(session.stepperValue)")
-                            .font(.pbHero(36))
-                            .foregroundStyle(PBTheme.ivory)
+            ZStack {
+                FairwayBackground()
+                VStack(spacing: 16) {
+                    HStack(spacing: 10) {
+                        ThumbButton(title: "−") { session.nudgeScore(-1) }
+                        VStack(spacing: 2) {
+                            Text(session.pendingScoreHole.map { "H\($0) SCORE" } ?? "SCORE")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(PBTheme.mute)
+                            Text("\(session.stepperValue)")
+                                .font(.pbHero(36))
+                                .foregroundStyle(PBTheme.ivory)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 54)
+                        .pbCard(radius: 16, fill: PBTheme.interactive)
+                        ThumbButton(title: "+") { session.nudgeScore(1) }
                     }
-                    .frame(maxWidth: .infinity, minHeight: 54)
-                    .background(PBTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    ThumbButton(title: "+") { session.nudgeScore(1) }
-                }
-                Button("Par") {
-                    if let hole {
-                        session.beginScorePromptForCurrentHole()
-                        let current = session.pendingScore ?? hole.par
-                        session.nudgeScore(hole.par - current)
+                    Button("Par") {
+                        PBHaptics.tap()
+                        if let hole {
+                            session.beginScorePromptForCurrentHole()
+                            let current = session.pendingScore ?? hole.par
+                            session.nudgeScore(hole.par - current)
+                        }
                     }
-                }
-                .buttonStyle(.bordered)
-                if settings.trackFIR {
-                    HStack(spacing: 8) {
-                        chip("←", selected: score?.fairway == .left) { session.setFairway(.left) }
-                        chip("FW ✓", selected: score?.fairway == .hit) { session.setFairway(.hit) }
-                        chip("→", selected: score?.fairway == .right) { session.setFairway(.right) }
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(PBTheme.ivory)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 40)
+                    .background(PBTheme.interactive, in: Capsule())
+
+                    if settings.trackFIR {
+                        HStack(spacing: 8) {
+                            chip("L", selected: score?.fairway == .left) { session.setFairway(.left) }
+                            chip("Hit", selected: score?.fairway == .hit) { session.setFairway(.hit) }
+                            chip("R", selected: score?.fairway == .right) { session.setFairway(.right) }
+                        }
                     }
-                }
-                if settings.trackGIR {
-                    HStack(spacing: 8) {
-                        chip("GIR ✓", selected: score?.gir == .hit) { session.setGir(.hit) }
-                        chip("GIR ✗", selected: score?.gir == .miss) { session.setGir(.miss) }
+                    if settings.trackGIR {
+                        HStack(spacing: 8) {
+                            chip("GIR", selected: score?.gir == .hit) { session.setGir(.hit) }
+                            chip("Miss", selected: score?.gir == .miss) { session.setGir(.miss) }
+                        }
                     }
-                }
-                if settings.trackPutts {
-                    HStack(spacing: 8) {
-                        chip("1 putt", selected: score?.putts == 1) { session.setPutts(1) }
-                        chip("2 putts", selected: score?.putts == 2) { session.setPutts(2) }
-                        chip("3+ putts", selected: (score?.putts ?? 0) >= 3) { session.setPutts(3) }
+                    if settings.trackPutts {
+                        HStack(spacing: 8) {
+                            chip("1 putt", selected: score?.putts == 1) { session.setPutts(1) }
+                            chip("2 putts", selected: score?.putts == 2) { session.setPutts(2) }
+                            chip("3+ putts", selected: (score?.putts ?? 0) >= 3) { session.setPutts(3) }
+                        }
                     }
-                }
-                if settings.trackPenalties {
-                    HStack(spacing: 8) {
-                        chip("No pen", selected: (score?.penalties ?? 0) == 0) { session.setPenalties(0) }
-                        chip("1 pen", selected: score?.penalties == 1) { session.setPenalties(1) }
-                        chip("2+ pen", selected: (score?.penalties ?? 0) >= 2) { session.setPenalties(2) }
+                    if settings.trackPenalties {
+                        HStack(spacing: 8) {
+                            chip("No pen", selected: (score?.penalties ?? 0) == 0) { session.setPenalties(0) }
+                            chip("1 pen", selected: score?.penalties == 1) { session.setPenalties(1) }
+                            chip("2+ pen", selected: (score?.penalties ?? 0) >= 2) { session.setPenalties(2) }
+                        }
                     }
+                    PrimaryCTA(title: "Save score") {
+                        session.confirmScore()
+                        dismiss()
+                    }
+                    Button("End Round") {
+                        session.finishRound()
+                        dismiss()
+                    }
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(PBTheme.coral)
+                    Spacer()
                 }
-                Button("Save score") {
-                    session.confirmScore()
-                    dismiss()
-                }
-                .font(.system(size: 18, weight: .heavy))
-                .frame(maxWidth: .infinity, minHeight: 50)
-                .background(PBTheme.emerald, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .foregroundStyle(PBTheme.slate)
-                Button("End Round") {
-                    session.finishRound()
-                    dismiss()
-                }
-                .foregroundStyle(PBTheme.coral)
-                Spacer()
+                .padding(18)
             }
-            .padding(18)
-            .background(PBTheme.slate)
             .navigationTitle(hole.map { "Hole \($0.number)" } ?? "Score")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         }
     }
 
     private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button {
+            PBHaptics.tap()
+            action()
+        } label: {
             Text(title)
                 .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(selected ? PBTheme.slate : PBTheme.ivory)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background(selected ? PBTheme.emerald : PBTheme.card, in: Capsule())
+                .foregroundStyle(selected ? PBTheme.canvas : PBTheme.ivory)
+                .frame(maxWidth: .infinity, minHeight: 40)
+                .background(selected ? PBTheme.emerald : PBTheme.interactive, in: Capsule())
         }
         .buttonStyle(.plain)
     }
