@@ -75,6 +75,31 @@ jobs:
           xcodegen --version
           xcodegen generate
 
+      - name: Verify generated Info.plist launch and orientation keys
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import plistlib, pathlib, sys
+          plist = plistlib.loads(pathlib.Path("ParBuddy/Info.plist").read_bytes())
+          expected = {
+              "UILaunchScreen": {},
+              "UISupportedInterfaceOrientations": ["UIInterfaceOrientationPortrait"],
+              "UISupportedInterfaceOrientations~ipad": [
+                  "UIInterfaceOrientationPortrait",
+                  "UIInterfaceOrientationPortraitUpsideDown",
+                  "UIInterfaceOrientationLandscapeLeft",
+                  "UIInterfaceOrientationLandscapeRight",
+              ],
+          }
+          errors = [f"{key}: {plist.get(key)!r}" for key, value in expected.items() if plist.get(key) != value]
+          if errors:
+              print("Generated Info.plist is missing App Store keys:")
+              print("\n".join(errors))
+              sys.exit(1)
+          print("Generated Info.plist includes UILaunchScreen and supported orientations")
+          PY
+
       - name: Install signing assets
         env:
           IOS_DIST_CERT_P12_BASE64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}

@@ -60,7 +60,42 @@ targets:
         CFBundleDisplayName: ParBuddy
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Editor
+            CFBundleURLName: "$(PRODUCT_BUNDLE_IDENTIFIER)"
+            CFBundleURLSchemes:
+              - parbuddy
+        MWDAT:
+          AppLinkURLScheme: "parbuddy://"
+          MetaAppID: "$(META_APP_ID)"
+          ClientToken: "$(CLIENT_TOKEN)"
+          TeamID: "$(DEVELOPMENT_TEAM)"
+          Analytics:
+            OptOut: true
+        ParBuddyAPIBase: "$(PARBUDDY_API_BASE)"
         ITSAppUsesNonExemptEncryption: false
+        LSRequiresIPhoneOS: true
+        NSBluetoothAlwaysUsageDescription: ParBuddy uses Bluetooth to connect to Meta Ray-Ban glasses for the distance HUD and shot clips.
+        NSBluetoothPeripheralUsageDescription: ParBuddy uses Bluetooth to connect to Meta Ray-Ban glasses.
+        NSCameraUsageDescription: ParBuddy uses the camera so Mock Device Kit can simulate a glasses feed in Simulator.
+        NSLocationWhenInUseUsageDescription: ParBuddy uses your location on this iPhone to show front, center, and back yardages. Location is not uploaded as a GPS trail.
+        NSLocalNetworkUsageDescription: ParBuddy uses the local network to stream shot clips from your glasses over Wi-Fi.
+        NSPhotoLibraryAddUsageDescription: ParBuddy saves shot clips and tracer videos to Photos when you tap Save.
+        NSBonjourServices:
+          - _bonjour._tcp
+        UIBackgroundModes:
+          - processing
+          - bluetooth-central
+          - bluetooth-peripheral
+          - audio
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
     dependencies:
       - package: MetaWearablesDAT
         product: MWDATCore
