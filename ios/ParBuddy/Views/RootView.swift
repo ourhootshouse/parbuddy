@@ -38,7 +38,7 @@ struct SettingsView: View {
                     .foregroundStyle(PBTheme.ivory)
                 Text(session.glassesStatus)
                     .foregroundStyle(PBTheme.mute)
-                Text("The HUD shows hole, par, back/center/front, and to-par, then sleeps so it stays out of your sightline at address. Wake it with a Neural Band or temple gesture.")
+                Text("The HUD shows hole, par, back/center/front with the same green/yellow/red coding as the iPhone, then sleeps so it stays out of your sightline at address. Wake it with a Neural Band or temple gesture.")
                     .foregroundStyle(PBTheme.ivory)
                 Button("Connect glasses") {
                     Task { await session.glasses.connect() }

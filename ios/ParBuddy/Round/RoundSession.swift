@@ -16,6 +16,8 @@ final class RoundSession: ObservableObject {
     @Published var hudSleeping = false
     @Published var lastError: String?
     @Published var permissionDenied = false
+    @Published var waypoint: LatLon?
+    @Published var waypointMoved = false
 
     let store: RoundStore
     let location = LocationService()
@@ -36,7 +38,10 @@ final class RoundSession: ObservableObject {
         self.history = store.loadRounds()
         self.round = store.loadActiveRound()
         if let round {
+            advance = HoleAdvanceEngine(currentHole: round.currentHole, holeCount: round.course.holes.count, holeOrder: round.playedHoles)
             advance.manualOverride(to: round.currentHole)
+            applyIdleTimer()
+            resetWaypoint()
         }
         self.glasses.configure()
         self.glasses.onWake = { [weak self] in self?.wakeHUD() }
@@ -60,29 +65,58 @@ final class RoundSession: ObservableObject {
         return round.course.holes.first(where: { $0.number == round.currentHole })
     }
 
+    var distanceUnit: DistanceUnit {
+        round?.resolvedSettings.distanceUnit ?? .yards
+    }
+
+    var playerCoordinate: LatLon? {
+        guard let hole = currentHole else { return location.sample?.coordinate }
+        if let sample = location.sample, !GeoMath.isOffCourse(player: sample.coordinate, hole: hole) {
+            return sample.coordinate
+        }
+        return hole.tee
+    }
+
+    var targetSplit: TargetSplit? {
+        guard let hole = currentHole, let player = playerCoordinate, let waypoint else { return nil }
+        return GeoMath.targetSplit(player: player, waypoint: waypoint, pin: hole.green.center, unit: distanceUnit)
+    }
+
     var toParText: String {
         guard let round else { return "E" }
-        return GeoMath.formatToPar(ScoreMath.toPar(scores: round.scores, holes: round.course.holes))
+        let holes = round.course.holes.filter { round.playedHoles.contains($0.number) }
+        return GeoMath.formatToPar(ScoreMath.toPar(scores: round.scores, holes: holes))
     }
 
     func startRound(course: CourseDetail, teeId: String) {
-        let scores = course.holes.map { HoleScore(hole: $0.number, strokes: nil, putts: nil, fairway: nil, gir: nil) }
+        startRound(course: course, setup: RoundSetup(teeId: teeId))
+    }
+
+    func startRound(course: CourseDetail, setup: RoundSetup) {
+        let teed = course.applying(teeId: setup.teeId)
+        let order = RoundSetup.holeOrder(course: teed, length: setup.length, startingHole: setup.startingHole)
+        let startHole = order.first ?? 1
+        let scores = teed.holes.map { HoleScore(hole: $0.number, strokes: nil, putts: nil, fairway: nil, gir: nil, penalties: nil) }
         let round = GolfRound(
             id: UUID(),
-            course: course,
-            teeId: teeId,
+            course: teed,
+            teeId: setup.teeId,
             startedAt: Date(),
             endedAt: nil,
-            currentHole: 1,
+            currentHole: startHole,
             scores: scores,
-            clips: []
+            clips: [],
+            holeOrder: order,
+            settings: setup.settings
         )
         self.round = round
         scorePrompt.clear()
         syncPromptPublished()
-        advance = HoleAdvanceEngine(currentHole: 1, holeCount: course.holes.count)
+        advance = HoleAdvanceEngine(currentHole: startHole, holeCount: teed.holes.count, holeOrder: order)
         persist()
         location.start()
+        applyIdleTimer()
+        resetWaypoint()
         Task { await glasses.connect() }
         wakeHUD()
     }
@@ -94,17 +128,29 @@ final class RoundSession: ObservableObject {
         store.saveActiveRound(nil)
         history = store.loadRounds()
         self.round = nil
+        waypoint = nil
+        waypointMoved = false
         location.stop()
+        applyIdleTimer()
     }
 
     func setHole(_ number: Int) {
         guard var round else { return }
-        let clamped = min(max(number, 1), round.course.holes.count)
+        let order = round.playedHoles
+        let clamped: Int
+        if order.contains(number) {
+            clamped = number
+        } else if number < (order.first ?? 1) {
+            clamped = order.first ?? 1
+        } else {
+            clamped = order.last ?? number
+        }
         let leaving = round.currentHole
         round.currentHole = clamped
         advance.manualOverride(to: clamped)
         self.round = round
         persist()
+        resetWaypoint()
         if clamped != leaving, let completed = hole(number: leaving) {
             scorePrompt.beginIfUnscored(hole: completed, existingScore: score(for: leaving))
             syncPromptPublished()
@@ -112,16 +158,26 @@ final class RoundSession: ObservableObject {
         wakeHUD()
     }
 
+    func stepHole(_ delta: Int) {
+        guard let round else { return }
+        let order = round.playedHoles
+        guard let idx = order.firstIndex(of: round.currentHole) else { return }
+        let next = min(max(idx + delta, 0), order.count - 1)
+        setHole(order[next])
+    }
+
     /// GPS auto-advance entry point. The Par-default prompt binds to hole N, never N+1.
     func applyAutoAdvance(to nextHole: Int) {
         guard var round else { return }
         let completedNumber = round.currentHole
-        let clamped = min(max(nextHole, 1), round.course.holes.count)
+        let order = round.playedHoles
+        let clamped = order.contains(nextHole) ? nextHole : min(max(nextHole, 1), round.course.holes.count)
         guard clamped != completedNumber else { return }
         round.currentHole = clamped
         advance.manualOverride(to: clamped)
         self.round = round
         persist()
+        resetWaypoint()
         if let completed = hole(number: completedNumber) {
             scorePrompt.beginIfUnscored(hole: completed, existingScore: score(for: completedNumber))
             syncPromptPublished()
@@ -205,13 +261,40 @@ final class RoundSession: ObservableObject {
         persist()
     }
 
+    func setPenalties(_ penalties: Int) {
+        guard let hole = currentHole else { return }
+        updateScore(hole: hole.number) { $0.penalties = penalties }
+        persist()
+    }
+
+    func moveWaypoint(to coordinate: LatLon) {
+        waypoint = coordinate
+        waypointMoved = true
+    }
+
+    func resetWaypoint() {
+        guard let hole = currentHole, let player = playerCoordinate else {
+            waypoint = currentHole?.green.center
+            waypointMoved = false
+            return
+        }
+        waypoint = GeoMath.defaultWaypoint(player: player, pin: hole.green.center)
+        waypointMoved = false
+    }
+
+    func recenterWaypointIfNeeded() {
+        if !waypointMoved {
+            resetWaypoint()
+        }
+    }
+
     func score(for hole: Int) -> Int? {
         round?.scores.first(where: { $0.hole == hole })?.strokes
     }
 
     func speakYardage() {
         guard let hole = currentHole else { return }
-        speaker.speakYardage(hole: hole.number, par: hole.par, center: yardage.center, toPar: toParText)
+        speaker.speakYardage(hole: hole.number, par: hole.par, center: yardage.center, toPar: toParText, unit: distanceUnit)
     }
 
     func recordShotClip() async {
@@ -306,12 +389,15 @@ final class RoundSession: ObservableObject {
 
     private func refreshYardage() {
         guard let hole = currentHole else { return }
+        let unit = distanceUnit
         if let sample = location.sample {
+            let player = GeoMath.isOffCourse(player: sample.coordinate, hole: hole) ? hole.tee : sample.coordinate
             yardage = GeoMath.yardages(
-                player: sample.coordinate,
+                player: player,
                 hole: hole,
                 horizontalAccuracyMeters: sample.horizontalAccuracyMeters,
-                timestamp: sample.timestamp
+                timestamp: sample.timestamp,
+                unit: unit
             )
             if let next = advance.ingest(sample, holes: round?.course.holes ?? []) {
                 applyAutoAdvance(to: next)
@@ -322,9 +408,11 @@ final class RoundSession: ObservableObject {
                 player: hole.tee,
                 hole: hole,
                 horizontalAccuracyMeters: 4,
-                timestamp: Date()
+                timestamp: Date(),
+                unit: unit
             )
         }
+        recenterWaypointIfNeeded()
         glassesStatus = glasses.statusText
         if !hudSleeping {
             Task { await pushHUD() }
@@ -343,12 +431,13 @@ final class RoundSession: ObservableObject {
             hole: hole.number,
             par: hole.par,
             center: yardage.isStale ? "—" : "\(yardage.center ?? 0)",
-            back: yardage.isStale ? "Back —" : "Back \(yardage.back ?? 0)",
-            front: yardage.isStale ? "Front —" : "Front \(yardage.front ?? 0)",
+            back: yardage.isStale ? "Back —" : "▲ \(yardage.back ?? 0)",
+            front: yardage.isStale ? "Front —" : "▼ \(yardage.front ?? 0)",
             toPar: toParText,
             recording: isRecording,
             sleeping: hudSleeping,
-            gpsWarning: yardage.isStale
+            gpsWarning: yardage.isStale,
+            unit: distanceUnit
         )
         await glasses.sendHUD(snapshot)
         if glasses.supportsDisplay == false {
@@ -366,5 +455,10 @@ final class RoundSession: ObservableObject {
 
     private func persist() {
         store.saveActiveRound(round)
+    }
+
+    func applyIdleTimer() {
+        let keepOn = round?.resolvedSettings.keepScreenOn == true && round != nil
+        UIApplication.shared.isIdleTimerDisabled = keepOn
     }
 }
