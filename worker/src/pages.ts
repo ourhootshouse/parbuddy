@@ -48,7 +48,7 @@ export function privacyPage(): string {
      <p>Shot clips are recorded only after an explicit tap or glasses gesture. Clips stay in the round gallery unless you save them to Photos.</p>
      <p>Meta Wearables Device Access Toolkit may communicate with Meta AI to register glasses. That flow is governed by Meta’s developer terms and privacy policy.</p>
      <p>Course geometry may come from bundled demo maps, OpenStreetMap (ODbL), or GolfKit when a Worker secret is configured.</p>
-     <p>Contact: inoa.josh@gmail.com</p>`,
+     <p>Contact: inoajosh@gmail.com</p>`,
   );
 }
 
@@ -67,7 +67,7 @@ export function dataDeletionPage(): string {
     "Data Deletion",
     `<p>ParBuddy stores rounds on your iPhone. Delete a round from History, or delete the app to remove local scores, clips, and cached courses.</p>
      <p>The Worker does not keep a user account or GPS trail. Cached course geometry expires automatically.</p>
-     <p>To request deletion of any support email you sent us, write to inoa.josh@gmail.com with the subject “ParBuddy data deletion”.</p>
+     <p>To request deletion of any support email you sent us, write to inoajosh@gmail.com with the subject “ParBuddy data deletion”.</p>
      <p>To remove glasses registration, unregister ParBuddy in the Meta AI app.</p>`,
   );
 }
