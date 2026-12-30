@@ -1,0 +1,120 @@
+name: iOS CI
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ios-ci-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  worker:
+    name: Worker tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm test
+
+  ios:
+    name: iOS simulator build and tests
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Select newest Xcode 26+
+        run: |
+          set -euo pipefail
+          latest=""
+          latest_ver="0"
+          for app in /Applications/Xcode_26*.app /Applications/Xcode.app; do
+            [ -d "$app" ] || continue
+            ver="$("$app/Contents/Developer/usr/bin/xcodebuild" -version | awk '/Xcode/{print $2}')"
+            major="${ver%%.*}"
+            if [ "${major:-0}" -ge 26 ]; then
+              if [ "$(printf '%s\n%s\n' "$latest_ver" "$ver" | sort -V | tail -1)" = "$ver" ]; then
+                latest="$app"
+                latest_ver="$ver"
+              fi
+            fi
+          done
+          if [ -z "$latest" ]; then
+            echo "No Xcode 26+ found" >&2
+            ls /Applications | grep -i xcode || true
+            exit 1
+          fi
+          sudo xcode-select -s "$latest/Contents/Developer"
+          xcodebuild -version
+
+      - name: Install XcodeGen and generate Xcode project
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          XCODEGEN_VERSION="2.49.1"
+          XCODEGEN_SHA256="85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b"
+          ZIP_PATH="$RUNNER_TEMP/xcodegen.zip"
+          curl -fsSL -o "$ZIP_PATH" "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+          echo "${XCODEGEN_SHA256}  ${ZIP_PATH}" | shasum -a 256 -c -
+          unzip -q "$ZIP_PATH" -d "$RUNNER_TEMP/xcodegen-dist"
+          sudo mkdir -p /usr/local/bin /usr/local/share
+          sudo cp "$RUNNER_TEMP/xcodegen-dist/xcodegen/bin/xcodegen" /usr/local/bin/xcodegen
+          sudo chmod +x /usr/local/bin/xcodegen
+          sudo rm -rf /usr/local/share/xcodegen
+          sudo cp -R "$RUNNER_TEMP/xcodegen-dist/xcodegen/share/xcodegen" /usr/local/share/xcodegen
+          xcodegen --version
+          xcodegen generate
+
+      - name: Build and test ParBuddy for iOS Simulator
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          DEST="$(python3 - <<'PY'
+          import json, subprocess
+          raw = subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"])
+          data = json.loads(raw)
+          for runtime, devices in data.get("devices", {}).items():
+              if "iOS" not in runtime:
+                  continue
+              for device in devices:
+                  if device.get("isAvailable") and "iPhone" in device.get("name", ""):
+                      print(f"platform=iOS Simulator,id={device['udid']}")
+                      raise SystemExit
+          raise SystemExit("No available iPhone simulator")
+          PY
+          )"
+          echo "Using $DEST"
+          xcodebuild \
+            -project ParBuddy.xcodeproj \
+            -scheme ParBuddy \
+            -configuration Debug \
+            -destination "$DEST" \
+            -derivedDataPath DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+          xcodebuild \
+            -project ParBuddy.xcodeproj \
+            -scheme ParBuddy \
+            -configuration Debug \
+            -destination "$DEST" \
+            -derivedDataPath DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            test

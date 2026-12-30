@@ -1,0 +1,4 @@
+// Safe Developer Mode placeholders. Override in CI or a local untracked xcconfig.
+META_APP_ID = 0
+CLIENT_TOKEN = developer-mode-placeholder
+PARBUDDY_API_BASE = https:/$()/parbuddy.ourhootshouse.workers.dev

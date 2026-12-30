@@ -1,0 +1,2 @@
+# Optional. Leave unset to use demo courses + OpenStreetMap.
+GOLFKIT_API_KEY=
