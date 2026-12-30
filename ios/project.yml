@@ -60,7 +60,6 @@ targets:
         CFBundleDisplayName: ParBuddy
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
-        ITSAppUsesNonExemptEncryption: false
         CFBundleURLTypes:
           - CFBundleTypeRole: Editor
             CFBundleURLName: "$(PRODUCT_BUNDLE_IDENTIFIER)"
@@ -74,6 +73,7 @@ targets:
           Analytics:
             OptOut: true
         ParBuddyAPIBase: "$(PARBUDDY_API_BASE)"
+        ITSAppUsesNonExemptEncryption: false
         LSRequiresIPhoneOS: true
         NSBluetoothAlwaysUsageDescription: ParBuddy uses Bluetooth to connect to Meta Ray-Ban glasses for the distance HUD and shot clips.
         NSBluetoothPeripheralUsageDescription: ParBuddy uses Bluetooth to connect to Meta Ray-Ban glasses.

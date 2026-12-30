@@ -80,6 +80,43 @@ jobs:
           xcodegen --version
           xcodegen generate
 
+      - name: Verify generated Info.plist launch and orientation keys
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import plistlib, pathlib, sys
+          plist = plistlib.loads(pathlib.Path("ParBuddy/Info.plist").read_bytes())
+          expected = {
+              "UILaunchScreen": {},
+              "UISupportedInterfaceOrientations": ["UIInterfaceOrientationPortrait"],
+              "UISupportedInterfaceOrientations~ipad": [
+                  "UIInterfaceOrientationPortrait",
+                  "UIInterfaceOrientationPortraitUpsideDown",
+                  "UIInterfaceOrientationLandscapeLeft",
+                  "UIInterfaceOrientationLandscapeRight",
+              ],
+          }
+          errors = []
+          for key, value in expected.items():
+              if plist.get(key) != value:
+                  errors.append(f"{key}: {plist.get(key)!r}")
+          for key in (
+              "CFBundleURLTypes",
+              "MWDAT",
+              "NSLocationWhenInUseUsageDescription",
+              "NSBluetoothAlwaysUsageDescription",
+              "UIBackgroundModes",
+          ):
+              if key not in plist:
+                  errors.append(f"missing {key}")
+          if errors:
+              print("Generated Info.plist is missing App Store keys:")
+              print("\n".join(errors))
+              sys.exit(1)
+          print("Generated Info.plist includes UILaunchScreen and supported orientations")
+          PY
+
       - name: Build and test ParBuddy for iOS Simulator
         working-directory: ios
         run: |
@@ -109,6 +146,28 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             build
+          APP="$(find DerivedData -path '*Debug-iphonesimulator/ParBuddy.app' -type d | head -1)"
+          test -n "$APP"
+          python3 - "$APP/Info.plist" <<'PY'
+          import plistlib, pathlib, sys
+          plist = plistlib.loads(pathlib.Path(sys.argv[1]).read_bytes())
+          expected = {
+              "UILaunchScreen": {},
+              "UISupportedInterfaceOrientations": ["UIInterfaceOrientationPortrait"],
+              "UISupportedInterfaceOrientations~ipad": [
+                  "UIInterfaceOrientationPortrait",
+                  "UIInterfaceOrientationPortraitUpsideDown",
+                  "UIInterfaceOrientationLandscapeLeft",
+                  "UIInterfaceOrientationLandscapeRight",
+              ],
+          }
+          errors = [f"{key}: {plist.get(key)!r}" for key, value in expected.items() if plist.get(key) != value]
+          if errors:
+              print("Built ParBuddy.app Info.plist is missing App Store keys:")
+              print("\n".join(errors))
+              sys.exit(1)
+          print("Built ParBuddy.app Info.plist includes UILaunchScreen and supported orientations")
+          PY
           xcodebuild \
             -project ParBuddy.xcodeproj \
             -scheme ParBuddy \
