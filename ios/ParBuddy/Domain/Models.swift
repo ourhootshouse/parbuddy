@@ -106,6 +106,9 @@ struct HUDSnapshot: Equatable, Sendable {
     var recording: Bool
     var sleeping: Bool
     var gpsWarning: Bool
+    var scorePromptHole: Int? = nil
+    var scorePromptPar: Int? = nil
+    var scorePromptStrokes: Int? = nil
 }
 
 struct CourseBundle: Codable {

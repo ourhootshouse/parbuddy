@@ -18,9 +18,33 @@ struct ScorecardView: View {
                                 ToParBadge(text: session.toParText)
                             }
                             .foregroundStyle(PBTheme.ivory)
-                            nine(title: "Front 9", holes: Array(round.course.holes.prefix(9)), round: round)
-                            nine(title: "Back 9", holes: Array(round.course.holes.suffix(9)), round: round)
-                            totals(round)
+
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                nineTable(
+                                    title: "OUT",
+                                    holes: Array(round.course.holes.prefix(9)),
+                                    round: round,
+                                    totals: [("OUT", ScoreMath.strokeTotal(scores: round.scores, holes: 1...9))],
+                                    parTotals: [round.course.holes.prefix(9).map(\.par).reduce(0, +)]
+                                )
+                            }
+
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                nineTable(
+                                    title: "IN",
+                                    holes: Array(round.course.holes.dropFirst(9)),
+                                    round: round,
+                                    totals: [
+                                        ("IN", ScoreMath.strokeTotal(scores: round.scores, holes: 10...18)),
+                                        ("TOT", ScoreMath.strokeTotal(scores: round.scores, holes: 1...18)),
+                                    ],
+                                    parTotals: [
+                                        round.course.holes.dropFirst(9).map(\.par).reduce(0, +),
+                                        round.course.holes.map(\.par).reduce(0, +),
+                                    ]
+                                )
+                            }
+
                             legend
                         }
                         .padding(18)
@@ -32,56 +56,82 @@ struct ScorecardView: View {
         }
     }
 
-    private func nine(title: String, holes: [HoleGeometry], round: GolfRound) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title.uppercased())
+    private func nineTable(
+        title: String,
+        holes: [HoleGeometry],
+        round: GolfRound,
+        totals: [(String, Int)],
+        parTotals: [Int]
+    ) -> some View {
+        let columns = holes.map(\.number)
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(title)
                 .font(.system(size: 12, weight: .bold))
                 .foregroundStyle(PBTheme.mute)
-            ForEach(holes) { hole in
-                let strokes = round.scores.first(where: { $0.hole == hole.number })?.strokes
-                HStack {
-                    Text("\(hole.number)")
-                        .font(.pbNumber(16))
-                        .frame(width: 28, alignment: .leading)
-                    Text("Par \(hole.par)")
-                        .font(.pbNumber(15, weight: .medium))
-                        .foregroundStyle(PBTheme.mute)
-                    Spacer()
-                    ScoreMarkView(strokes: strokes, par: hole.par)
-                }
-                .foregroundStyle(PBTheme.ivory)
-                .padding(.vertical, 4)
+            VStack(spacing: 0) {
+                headerRow(labels: columns.map(String.init) + totals.map(\.0))
+                valueRow(
+                    title: "PAR",
+                    values: holes.map { "\($0.par)" } + parTotals.map(String.init)
+                )
+                scoreRow(holes: holes, round: round, totals: totals)
+            }
+            .background(PBTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+    }
+
+    private func headerRow(labels: [String]) -> some View {
+        HStack(spacing: 0) {
+            rowLabel("HOLE")
+            ForEach(Array(labels.enumerated()), id: \.offset) { _, label in
+                Text(label)
+                    .font(.pbNumber(13, weight: .bold))
+                    .foregroundStyle(PBTheme.mute)
+                    .frame(width: 44, height: 36)
             }
         }
-        .padding(14)
-        .background(PBTheme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
-    private func totals(_ round: GolfRound) -> some View {
-        let front = ScoreMath.strokeTotal(scores: round.scores, holes: 1...9)
-        let back = ScoreMath.strokeTotal(scores: round.scores, holes: 10...18)
-        return HStack {
-            totalCell("OUT", front)
-            totalCell("IN", back)
-            totalCell("TOT", front + back)
+    private func valueRow(title: String, values: [String]) -> some View {
+        HStack(spacing: 0) {
+            rowLabel(title)
+            ForEach(Array(values.enumerated()), id: \.offset) { _, value in
+                Text(value)
+                    .font(.pbNumber(15, weight: .semibold))
+                    .foregroundStyle(PBTheme.ivory)
+                    .frame(width: 44, height: 40)
+            }
         }
     }
 
-    private func totalCell(_ label: String, _ value: Int) -> some View {
-        VStack {
-            Text(label).font(.system(size: 12, weight: .bold)).foregroundStyle(PBTheme.mute)
-            Text("\(value)").font(.pbHero(28)).foregroundStyle(PBTheme.ivory)
+    private func scoreRow(holes: [HoleGeometry], round: GolfRound, totals: [(String, Int)]) -> some View {
+        HStack(spacing: 0) {
+            rowLabel("SCORE")
+            ForEach(holes) { hole in
+                let strokes = round.scores.first(where: { $0.hole == hole.number })?.strokes
+                ScoreMarkView(strokes: strokes, par: hole.par)
+                    .frame(width: 44, height: 44)
+            }
+            ForEach(Array(totals.enumerated()), id: \.offset) { _, total in
+                Text(total.1 == 0 ? "·" : "\(total.1)")
+                    .font(.pbNumber(16, weight: .heavy))
+                    .foregroundStyle(PBTheme.ivory)
+                    .frame(width: 44, height: 44)
+            }
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
-        .background(PBTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private func rowLabel(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 11, weight: .bold))
+            .foregroundStyle(PBTheme.mute)
+            .frame(width: 52, alignment: .leading)
+            .padding(.leading, 10)
     }
 
     private var legend: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("◎ Eagle or better    ○ Birdie    4 Par    □ Bogey    ▣ Double+")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(PBTheme.mute)
-        }
+        Text("◎ Eagle or better    ○ Birdie    4 Par    □ Bogey    ▣ Double+")
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(PBTheme.mute)
     }
 }

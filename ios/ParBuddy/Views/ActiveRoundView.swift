@@ -139,10 +139,10 @@ struct ActiveRoundView: View {
                     session.confirmScore()
                 } label: {
                     VStack(spacing: 2) {
-                        Text("SCORE")
+                        Text(session.pendingScoreHole.map { "H\($0) SCORE" } ?? "SCORE")
                             .font(.system(size: 11, weight: .bold))
                             .foregroundStyle(PBTheme.mute)
-                        Text("\(session.pendingScore ?? session.score(for: session.currentHole?.number ?? 1) ?? session.currentHole?.par ?? 4)")
+                        Text("\(session.pendingScoreHole != nil ? (session.pendingScore ?? session.stepperValue) : session.stepperValue)")
                             .font(.pbHero(32))
                             .foregroundStyle(PBTheme.ivory)
                     }

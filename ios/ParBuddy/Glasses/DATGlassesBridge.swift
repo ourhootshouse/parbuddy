@@ -17,6 +17,9 @@ final class DATGlassesBridge: GlassesBridging {
     var permissionDenied: Bool = false
     var onWake: (() -> Void)?
     var onCaptureGesture: (() -> Void)?
+    var onScoreNudge: ((Int) -> Void)?
+    var onScoreConfirm: (() -> Void)?
+    var onScorePrompt: (() -> Void)?
 
     private var session: DeviceSession?
     private var display: Display?
@@ -85,6 +88,22 @@ final class DATGlassesBridge: GlassesBridging {
         }
     }
 
+    func sendScorePrompt(hole: Int, par: Int, strokes: Int) async {
+        if display == nil {
+            try? await startSession()
+        }
+        guard let display else {
+            statusText = "Score H\(hole) · \(strokes)"
+            return
+        }
+        do {
+            try await display.send(HUDLayout.scorePrompt(hole: hole, par: par, strokes: strokes))
+            statusText = "Score H\(hole) · \(strokes)"
+        } catch {
+            statusText = error.localizedDescription
+        }
+    }
+
     func sleepHUD() async {
         guard let display else { return }
         try? await display.send(HUDLayout.yardage(HUDSnapshot(
@@ -129,6 +148,29 @@ final class DATGlassesBridge: GlassesBridging {
         camera?.stop()
         camera = nil
         _ = try await recorder.finish()
+    }
+
+    private func handleInput(_ event: InputEvent) {
+        onWake?()
+        switch event {
+        case .nav(let direction, _, _):
+            switch direction {
+            case .up:
+                onScoreNudge?(1)
+            case .down:
+                onScoreNudge?(-1)
+            default:
+                break
+            }
+        case .select:
+            onScoreConfirm?()
+        case .button:
+            onScorePrompt?()
+        case .capture:
+            onCaptureGesture?()
+        default:
+            break
+        }
     }
 
     private func startSession() async throws {
@@ -182,15 +224,7 @@ final class DATGlassesBridge: GlassesBridging {
                 inputTask = Task { [weak self] in
                     for await event in attached.events {
                         guard let self else { return }
-                        switch event {
-                        case .nav, .select, .button:
-                            self.onWake?()
-                        case .capture:
-                            self.onWake?()
-                            self.onCaptureGesture?()
-                        default:
-                            self.onWake?()
-                        }
+                        self.handleInput(event)
                     }
                 }
             }

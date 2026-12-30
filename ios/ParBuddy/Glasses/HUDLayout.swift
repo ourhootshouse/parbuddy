@@ -7,6 +7,11 @@ enum HUDLayout {
                 Text(" ", style: .meta, color: .secondary)
             }
         }
+        if let hole = snapshot.scorePromptHole,
+           let par = snapshot.scorePromptPar,
+           let strokes = snapshot.scorePromptStrokes {
+            return scorePrompt(hole: hole, par: par, strokes: strokes)
+        }
         return FlexBox(direction: .column, spacing: 8) {
             FlexBox(direction: .row, spacing: 8, alignment: .center, crossAlignment: .center) {
                 Text("H\(snapshot.hole) · Par \(snapshot.par)", style: .meta, color: .secondary)
@@ -27,7 +32,7 @@ enum HUDLayout {
         FlexBox(direction: .column, spacing: 10) {
             Text("H\(hole) · Par \(par)", style: .meta, color: .secondary)
             Text("\(strokes)", style: .heading)
-            Text("Par default · confirm on glasses or phone", style: .meta, color: .secondary)
+            Text("Swipe −1 / +1 · tap to confirm", style: .meta, color: .secondary)
         }
     }
 }

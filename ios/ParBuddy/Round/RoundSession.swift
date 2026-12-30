@@ -8,6 +8,8 @@ final class RoundSession: ObservableObject {
     @Published var history: [GolfRound] = []
     @Published var yardage = YardageFix(front: nil, center: nil, back: nil, accuracyYards: nil, isStale: true, warning: "Waiting for GPS")
     @Published var pendingScore: Int?
+    @Published var pendingScoreHole: Int?
+    private var scorePrompt = ScorePromptBinder()
     @Published var isRecording = false
     @Published var recordingRemaining: Int = 0
     @Published var glassesStatus = "Glasses idle"
@@ -41,6 +43,15 @@ final class RoundSession: ObservableObject {
         self.glasses.onCaptureGesture = { [weak self] in
             Task { await self?.recordShotClip() }
         }
+        self.glasses.onScoreNudge = { [weak self] delta in
+            self?.handleGlassesScoreNudge(delta)
+        }
+        self.glasses.onScoreConfirm = { [weak self] in
+            self?.handleGlassesScoreConfirm()
+        }
+        self.glasses.onScorePrompt = { [weak self] in
+            self?.beginScorePromptForCurrentHole()
+        }
         startLocationPump()
     }
 
@@ -67,6 +78,8 @@ final class RoundSession: ObservableObject {
             clips: []
         )
         self.round = round
+        scorePrompt.clear()
+        syncPromptPublished()
         advance = HoleAdvanceEngine(currentHole: 1, holeCount: course.holes.count)
         persist()
         location.start()
@@ -87,29 +100,91 @@ final class RoundSession: ObservableObject {
     func setHole(_ number: Int) {
         guard var round else { return }
         let clamped = min(max(number, 1), round.course.holes.count)
-        if clamped != round.currentHole, score(for: round.currentHole) == nil {
-            pendingScore = currentHole?.par
-        }
+        let leaving = round.currentHole
         round.currentHole = clamped
         advance.manualOverride(to: clamped)
         self.round = round
         persist()
+        if clamped != leaving, let completed = hole(number: leaving) {
+            scorePrompt.beginIfUnscored(hole: completed, existingScore: score(for: leaving))
+            syncPromptPublished()
+        }
+        wakeHUD()
+    }
+
+    /// GPS auto-advance entry point. The Par-default prompt binds to hole N, never N+1.
+    func applyAutoAdvance(to nextHole: Int) {
+        guard var round else { return }
+        let completedNumber = round.currentHole
+        let clamped = min(max(nextHole, 1), round.course.holes.count)
+        guard clamped != completedNumber else { return }
+        round.currentHole = clamped
+        advance.manualOverride(to: clamped)
+        self.round = round
+        persist()
+        if let completed = hole(number: completedNumber) {
+            scorePrompt.beginIfUnscored(hole: completed, existingScore: score(for: completedNumber))
+            syncPromptPublished()
+        }
         wakeHUD()
     }
 
     func nudgeScore(_ delta: Int) {
-        guard let hole = currentHole else { return }
-        let current = pendingScore ?? score(for: hole.number) ?? hole.par
-        pendingScore = min(15, max(1, current + delta))
+        if !scorePrompt.isActive {
+            beginScorePromptForCurrentHole()
+        }
+        guard let holeNumber = scorePrompt.pendingHole, let hole = hole(number: holeNumber) else { return }
+        scorePrompt.nudge(delta, par: hole.par)
+        syncPromptPublished()
+        wakeHUD()
     }
 
     func confirmScore() {
-        guard var round, let hole = currentHole else { return }
-        let strokes = pendingScore ?? score(for: hole.number) ?? hole.par
-        updateScore(hole: hole.number) { $0.strokes = strokes }
-        pendingScore = nil
+        guard let confirmed = scorePrompt.confirm() else {
+            guard let hole = currentHole else { return }
+            let strokes = score(for: hole.number) ?? hole.par
+            updateScore(hole: hole.number) { $0.strokes = strokes }
+            persist()
+            wakeHUD()
+            return
+        }
+        updateScore(hole: confirmed.hole) { $0.strokes = confirmed.strokes }
+        syncPromptPublished()
         persist()
         wakeHUD()
+    }
+
+    func beginScorePromptForCurrentHole() {
+        guard let hole = currentHole else { return }
+        scorePrompt.begin(hole: hole, existingScore: score(for: hole.number))
+        syncPromptPublished()
+        wakeHUD()
+    }
+
+    var stepperValue: Int {
+        guard let hole = currentHole else { return 4 }
+        return scorePrompt.stepperValue(currentHole: hole, currentScore: score(for: hole.number))
+    }
+
+    private func handleGlassesScoreNudge(_ delta: Int) {
+        nudgeScore(delta)
+    }
+
+    private func handleGlassesScoreConfirm() {
+        if scorePrompt.isActive {
+            confirmScore()
+        } else {
+            beginScorePromptForCurrentHole()
+        }
+    }
+
+    private func hole(number: Int) -> HoleGeometry? {
+        round?.course.holes.first(where: { $0.number == number })
+    }
+
+    private func syncPromptPublished() {
+        pendingScoreHole = scorePrompt.pendingHole
+        pendingScore = scorePrompt.pendingStrokes
     }
 
     func setFairway(_ result: FairwayResult) {
@@ -175,9 +250,14 @@ final class RoundSession: ObservableObject {
 
     func saveClipToPhotos(_ clip: ShotClip) async {
         let url = store.clipURL(fileName: clip.tracerFileName ?? clip.fileName)
+        let isVideo = ["mp4", "mov"].contains(url.pathExtension.lowercased())
         do {
             try await PHPhotoLibrary.shared().performChanges {
-                PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url)
+                if isVideo {
+                    PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url)
+                } else if let image = UIImage(contentsOfFile: url.path) {
+                    PHAssetChangeRequest.creationRequestForAsset(from: image)
+                }
             }
         } catch {
             lastError = "Photos permission is needed to save this clip."
@@ -205,6 +285,7 @@ final class RoundSession: ObservableObject {
         hudSleepTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 4_000_000_000)
             guard let self, !Task.isCancelled else { return }
+            if self.scorePrompt.isActive { return }
             self.hudSleeping = true
             await self.glasses.sleepHUD()
             if self.glasses.supportsDisplay == false {
@@ -233,8 +314,7 @@ final class RoundSession: ObservableObject {
                 timestamp: sample.timestamp
             )
             if let next = advance.ingest(sample, holes: round?.course.holes ?? []) {
-                setHole(next)
-                pendingScore = round?.course.holes.first(where: { $0.number == next - 1 })?.par
+                applyAutoAdvance(to: next)
             }
         } else if let hole = currentHole {
             // Tee-box preview so the HUD is useful before the first GPS lock.
@@ -252,6 +332,12 @@ final class RoundSession: ObservableObject {
     }
 
     private func pushHUD() async {
+        if let holeNumber = scorePrompt.pendingHole,
+           let strokes = scorePrompt.pendingStrokes,
+           let hole = hole(number: holeNumber) {
+            await glasses.sendScorePrompt(hole: hole.number, par: hole.par, strokes: strokes)
+            return
+        }
         guard let hole = currentHole else { return }
         let snapshot = HUDSnapshot(
             hole: hole.number,

@@ -112,16 +112,14 @@ struct ClipDetailView: View {
             if result == nil { manualMode = true }
         }
         guard let result else { return }
-        let asset = AVAsset(url: url)
-        let gen = AVAssetImageGenerator(asset: asset)
-        gen.appliesPreferredTrackTransform = true
-        if let cg = try? gen.copyCGImage(at: .zero, actualTime: nil) {
-            let overlay = ShotTracerProcessor.renderOverlay(base: UIImage(cgImage: cg), arc: result.arc)
-            let name = "tracer-\(clip.id.uuidString).jpg"
-            if let data = overlay.jpegData(compressionQuality: 0.9) {
-                try? data.write(to: session.store.clipURL(fileName: name))
-                session.attachTracer(clip: clip, fileName: name)
-            }
+        let name = "tracer-\(clip.id.uuidString).mp4"
+        let output = session.store.clipURL(fileName: name)
+        do {
+            try await ShotTracerProcessor.exportTracedVideo(source: url, arc: result.arc, to: output)
+            session.attachTracer(clip: clip, fileName: name)
+            player = AVPlayer(url: output)
+        } catch {
+            session.lastError = error.localizedDescription
         }
         manualMode = false
     }

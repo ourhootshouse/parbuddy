@@ -28,11 +28,15 @@ protocol GlassesBridging: AnyObject {
     var permissionDenied: Bool { get }
     var onWake: (() -> Void)? { get set }
     var onCaptureGesture: (() -> Void)? { get set }
+    var onScoreNudge: ((Int) -> Void)? { get set }
+    var onScoreConfirm: (() -> Void)? { get set }
+    var onScorePrompt: (() -> Void)? { get set }
 
     func configure()
     func handleOpenURL(_ url: URL) async
     func connect() async
     func sendHUD(_ snapshot: HUDSnapshot) async
+    func sendScorePrompt(hole: Int, par: Int, strokes: Int) async
     func sleepHUD() async
     func recordShotClip(to url: URL, seconds: TimeInterval, onFrame: ((Any) -> Void)?) async throws
 }

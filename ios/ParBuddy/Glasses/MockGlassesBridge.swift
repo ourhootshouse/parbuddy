@@ -8,7 +8,11 @@ final class MockGlassesBridge: GlassesBridging {
     var permissionDenied: Bool = false
     var onWake: (() -> Void)?
     var onCaptureGesture: (() -> Void)?
+    var onScoreNudge: ((Int) -> Void)?
+    var onScoreConfirm: (() -> Void)?
+    var onScorePrompt: (() -> Void)?
     private(set) var lastHUD: HUDSnapshot?
+    private(set) var lastScorePrompt: (hole: Int, par: Int, strokes: Int)?
 
     func configure() {}
 
@@ -23,7 +27,22 @@ final class MockGlassesBridge: GlassesBridging {
 
     func sendHUD(_ snapshot: HUDSnapshot) async {
         lastHUD = snapshot
-        statusText = snapshot.sleeping ? "HUD sleeping" : "HUD live · H\(snapshot.hole)"
+        if let hole = snapshot.scorePromptHole, let par = snapshot.scorePromptPar, let strokes = snapshot.scorePromptStrokes {
+            lastScorePrompt = (hole, par, strokes)
+            statusText = "Score H\(hole) · \(strokes)"
+        } else {
+            statusText = snapshot.sleeping ? "HUD sleeping" : "HUD live · H\(snapshot.hole)"
+        }
+    }
+
+    func sendScorePrompt(hole: Int, par: Int, strokes: Int) async {
+        lastScorePrompt = (hole, par, strokes)
+        lastHUD = HUDSnapshot(
+            hole: hole, par: par, center: "", back: "", front: "", toPar: "",
+            recording: false, sleeping: false, gpsWarning: false,
+            scorePromptHole: hole, scorePromptPar: par, scorePromptStrokes: strokes
+        )
+        statusText = "Score H\(hole) · \(strokes)"
     }
 
     func sleepHUD() async {
@@ -34,5 +53,28 @@ final class MockGlassesBridge: GlassesBridging {
         if permissionDenied { throw GlassesBridgeError.permissionDenied }
         try await SyntheticClipFactory.writeDemoClip(to: url, seconds: seconds)
         _ = onFrame
+    }
+
+    /// Neural Band / temple swipe up: +1 from the current prompt value.
+    func simulateSwipeUp() {
+        onWake?()
+        onScoreNudge?(1)
+    }
+
+    /// Neural Band / temple swipe down: −1 from the current prompt value.
+    func simulateSwipeDown() {
+        onWake?()
+        onScoreNudge?(-1)
+    }
+
+    /// Tap / pinch confirms the Par-default prompt, or starts score entry.
+    func simulateConfirm() {
+        onWake?()
+        onScoreConfirm?()
+    }
+
+    func simulateScoreEntry() {
+        onWake?()
+        onScorePrompt?()
     }
 }
