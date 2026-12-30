@@ -62,17 +62,19 @@ struct HoleMapView: View {
         }
         .onAppear { frameHole() }
         .onChange(of: session.round?.currentHole) { _, _ in frameHole() }
+        .onChange(of: session.isTeePreview) { _, _ in frameHole() }
         .onChange(of: recenterToken) { _, _ in frameHole() }
         .ignoresSafeArea()
     }
 
     private func frameHole() {
-        guard let hole = session.currentHole, let player = session.playerCoordinate else { return }
+        guard let hole = session.currentHole else { return }
+        let origin = session.isTeePreview ? hole.tee : (session.playerCoordinate ?? hole.tee)
         let pin = hole.green.center
-        let heading = GeoMath.bearingDegrees(from: player, to: pin)
-        let meters = max(GeoMath.haversineMeters(player, pin) * 2.3, 260)
+        let heading = GeoMath.bearingDegrees(from: origin, to: pin)
+        let meters = max(GeoMath.haversineMeters(origin, pin) * 2.3, 260)
         let camera = MapCamera(
-            centerCoordinate: GeoMath.midpoint(player, pin).coordinate,
+            centerCoordinate: GeoMath.midpoint(origin, pin).coordinate,
             distance: meters,
             heading: heading,
             pitch: 0

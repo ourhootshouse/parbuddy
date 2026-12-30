@@ -32,19 +32,30 @@ struct ToParBadge: View {
 struct GPSAccuracyPill: View {
     let yardage: YardageFix
     var body: some View {
-        let stale = yardage.isStale
+        let preview = yardage.isTeePreview
+        let stale = yardage.isStale && !preview
         HStack(spacing: 6) {
             Circle()
-                .fill(stale ? PBTheme.amber : PBTheme.emerald)
+                .fill(preview ? PBTheme.amber : (stale ? PBTheme.amber : PBTheme.emerald))
                 .frame(width: 8, height: 8)
-            Text(stale ? (yardage.warning ?? "GPS weak") : "±\(yardage.accuracyYards ?? 0) \(yardage.unit.abbreviation)")
+            Text(pillText)
                 .font(.pbNumber(12, weight: .semibold))
         }
         .foregroundStyle(PBTheme.ivory)
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background((stale ? PBTheme.amber : PBTheme.emerald).opacity(0.18), in: Capsule())
-        .overlay(Capsule().stroke((stale ? PBTheme.amber : PBTheme.emerald).opacity(0.55), lineWidth: 1))
+        .background((preview || stale ? PBTheme.amber : PBTheme.emerald).opacity(0.18), in: Capsule())
+        .overlay(Capsule().stroke((preview || stale ? PBTheme.amber : PBTheme.emerald).opacity(0.55), lineWidth: 1))
+    }
+
+    private var pillText: String {
+        if yardage.isTeePreview {
+            return yardage.warning ?? GeoMath.teePreviewBadge
+        }
+        if yardage.isStale {
+            return yardage.warning ?? "GPS weak"
+        }
+        return "±\(yardage.accuracyYards ?? 0) \(yardage.unit.abbreviation)"
     }
 }
 

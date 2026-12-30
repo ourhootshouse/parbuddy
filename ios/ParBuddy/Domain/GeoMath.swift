@@ -107,10 +107,37 @@ enum GeoMath {
         return (theta + 360).truncatingRemainder(dividingBy: 360)
     }
 
-    static func isOffCourse(player: LatLon, hole: HoleGeometry, thresholdYards: Int = 700) -> Bool {
-        let toTee = yards(from: player, to: hole.tee)
-        let toGreen = yards(from: player, to: hole.green.center)
-        return min(toTee, toGreen) > thresholdYards
+    static let offCourseYards = 900
+    static let teePreviewBadge = "Off course · Tee preview"
+
+    /// Off-course when the player is more than 900 yards from the current green center.
+    static func isOffCourse(player: LatLon, hole: HoleGeometry, thresholdYards: Int = offCourseYards) -> Bool {
+        yards(from: player, to: hole.green.center) > thresholdYards
+    }
+
+    static func shouldUseTeePreview(
+        sample: GPSSample?,
+        hole: HoleGeometry,
+        now: Date = Date()
+    ) -> Bool {
+        guard let sample else { return true }
+        if isOffCourse(player: sample.coordinate, hole: hole) { return true }
+        if sample.horizontalAccuracyMeters < 0 { return true }
+        if now.timeIntervalSince(sample.timestamp) > staleAgeSeconds { return true }
+        return false
+    }
+
+    static func teePreviewYardages(hole: HoleGeometry, unit: DistanceUnit = .yards) -> YardageFix {
+        YardageFix(
+            front: distance(from: hole.tee, to: hole.green.front, unit: unit),
+            center: distance(from: hole.tee, to: hole.green.center, unit: unit),
+            back: distance(from: hole.tee, to: hole.green.back, unit: unit),
+            accuracyYards: nil,
+            isStale: false,
+            warning: teePreviewBadge,
+            unit: unit,
+            isTeePreview: true
+        )
     }
 
     static func displayHoleYards(_ yards: Int?, unit: DistanceUnit) -> Int? {

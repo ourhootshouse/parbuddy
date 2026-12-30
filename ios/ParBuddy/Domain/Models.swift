@@ -300,6 +300,7 @@ struct YardageFix: Equatable, Sendable {
     var isStale: Bool
     var warning: String?
     var unit: DistanceUnit = .yards
+    var isTeePreview: Bool = false
 }
 
 struct TargetSplit: Equatable, Sendable {

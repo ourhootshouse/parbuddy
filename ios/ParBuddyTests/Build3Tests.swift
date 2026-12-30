@@ -111,6 +111,67 @@ final class Build3Tests: XCTestCase {
         session.finishRound()
     }
 
+    func testOffCourseTeePreviewUsesTeeYardagesInsteadOfHomeGPS() {
+        let hole = HoleGeometry(
+            number: 1,
+            par: 4,
+            yards: 380,
+            tee: LatLon(lat: 40.8955856, lon: -73.8885707),
+            green: GreenPoints(
+                front: LatLon(lat: 40.8974, lon: -73.8885707),
+                center: LatLon(lat: 40.8977, lon: -73.8885707),
+                back: LatLon(lat: 40.8980, lon: -73.8885707)
+            )
+        )
+        let harlem = LatLon(lat: 40.8116, lon: -73.9465)
+        let homeYards = GeoMath.yards(from: harlem, to: hole.green.center)
+        XCTAssertGreaterThan(homeYards, 9_000)
+        XCTAssertTrue(GeoMath.isOffCourse(player: harlem, hole: hole))
+        XCTAssertTrue(GeoMath.shouldUseTeePreview(sample: GPSSample(coordinate: harlem, horizontalAccuracyMeters: 8, timestamp: Date()), hole: hole))
+
+        let preview = GeoMath.teePreviewYardages(hole: hole)
+        XCTAssertTrue(preview.isTeePreview)
+        XCTAssertFalse(preview.isStale)
+        XCTAssertEqual(preview.warning, "Off course · Tee preview")
+        XCTAssertEqual(preview.center, GeoMath.yards(from: hole.tee, to: hole.green.center))
+        XCTAssertEqual(preview.front, GeoMath.yards(from: hole.tee, to: hole.green.front))
+        XCTAssertEqual(preview.back, GeoMath.yards(from: hole.tee, to: hole.green.back))
+        XCTAssertLessThan(preview.center ?? 0, 900)
+        XCTAssertNotEqual(preview.center, homeYards)
+    }
+
+    func testTeePreviewWhenLocationMissingOrStaleAndLiveGPSWhenOnCourse() {
+        let hole = HoleGeometry(
+            number: 1,
+            par: 4,
+            yards: 380,
+            tee: LatLon(lat: 40.8955856, lon: -73.8885707),
+            green: GreenPoints(
+                front: LatLon(lat: 40.8974, lon: -73.8885707),
+                center: LatLon(lat: 40.8977, lon: -73.8885707),
+                back: LatLon(lat: 40.8980, lon: -73.8885707)
+            )
+        )
+        XCTAssertTrue(GeoMath.shouldUseTeePreview(sample: nil, hole: hole))
+        let stale = GPSSample(coordinate: hole.tee, horizontalAccuracyMeters: 6, timestamp: Date().addingTimeInterval(-30))
+        XCTAssertTrue(GeoMath.shouldUseTeePreview(sample: stale, hole: hole))
+        let live = GPSSample(coordinate: hole.tee, horizontalAccuracyMeters: 6, timestamp: Date())
+        XCTAssertFalse(GeoMath.shouldUseTeePreview(sample: live, hole: hole))
+        XCTAssertFalse(GeoMath.isOffCourse(player: hole.tee, hole: hole))
+    }
+
+    @MainActor
+    func testRoundSessionAnchorsAtTeeWhenLocationUnavailable() {
+        let defaults = UserDefaults(suiteName: "parbuddy.tests.\(UUID().uuidString)")!
+        let store = RoundStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true))
+        let session = RoundSession(store: store, glasses: MockGlassesBridge(), defaults: defaults)
+        let course = sampleCourse()
+        session.startRound(course: course, setup: RoundSetup(teeId: "white"))
+        XCTAssertTrue(session.isTeePreview)
+        XCTAssertEqual(session.playerCoordinate, course.holes[0].tee)
+        session.finishRound()
+    }
+
     func testRoundSettingsDecodeLegacyPayloadWithoutNewKeys() throws {
         let json = """
         {"trackPutts":true,"trackFIR":false,"trackGIR":true,"trackPenalties":false,"distanceUnit":"meters","keepScreenOn":false}

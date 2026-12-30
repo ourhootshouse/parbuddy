@@ -93,7 +93,7 @@ final class DATGlassesBridge: GlassesBridging {
             try? await startSession()
         }
         guard let display else {
-            statusText = "Audio fallback · no display"
+            statusText = "Glasses connected"
             return
         }
         do {

@@ -41,7 +41,7 @@ struct ActiveRoundView: View {
         }
         .sheet(isPresented: $showScore) {
             ScoreEntrySheet(session: session)
-                .presentationDetents([.medium, .large])
+                .presentationDetents([.large])
         }
         .confirmationDialog("End this round?", isPresented: $showEndConfirm, titleVisibility: .visible) {
             Button("End Round", role: .destructive) { session.finishRound() }
@@ -119,7 +119,7 @@ struct ActiveRoundView: View {
                 Text(label.uppercased())
                     .font(.system(size: 9, weight: .heavy))
                     .foregroundStyle(color.opacity(0.85))
-                Text(session.yardage.isStale ? "—" : "\(value ?? 0)")
+                Text((session.yardage.isStale && !session.yardage.isTeePreview) ? "—" : "\(value ?? 0)")
                     .font(.pbNumber(hero ? 34 : 22, weight: .heavy))
                     .foregroundStyle(color)
             }
@@ -239,79 +239,102 @@ struct ScoreEntrySheet: View {
         NavigationStack {
             ZStack {
                 FairwayBackground()
-                VStack(spacing: 16) {
-                    HStack(spacing: 10) {
-                        ThumbButton(title: "−") { session.nudgeScore(-1) }
-                        VStack(spacing: 2) {
-                            Text(session.pendingScoreHole.map { "H\($0) SCORE" } ?? "SCORE")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(PBTheme.mute)
-                            Text("\(session.stepperValue)")
-                                .font(.pbHero(36))
-                                .foregroundStyle(PBTheme.ivory)
+                ScrollView {
+                    VStack(spacing: 16) {
+                        HStack(spacing: 10) {
+                            ThumbButton(title: "−") { session.nudgeScore(-1) }
+                            VStack(spacing: 2) {
+                                Text(session.pendingScoreHole.map { "Hole \($0) score" } ?? "Score")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(PBTheme.mute)
+                                Text("\(session.stepperValue)")
+                                    .font(.pbHero(36))
+                                    .foregroundStyle(PBTheme.ivory)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 54)
+                            .pbCard(radius: 16, fill: PBTheme.interactive)
+                            ThumbButton(title: "+") { session.nudgeScore(1) }
                         }
-                        .frame(maxWidth: .infinity, minHeight: 54)
-                        .pbCard(radius: 16, fill: PBTheme.interactive)
-                        ThumbButton(title: "+") { session.nudgeScore(1) }
-                    }
-                    Button("Par") {
-                        PBHaptics.tap()
-                        if let hole {
-                            session.beginScorePromptForCurrentHole()
-                            let current = session.pendingScore ?? hole.par
-                            session.nudgeScore(hole.par - current)
+                        Button("Par") {
+                            PBHaptics.tap()
+                            if let hole {
+                                session.beginScorePromptForCurrentHole()
+                                let current = session.pendingScore ?? hole.par
+                                session.nudgeScore(hole.par - current)
+                            }
                         }
-                    }
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(PBTheme.ivory)
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 40)
-                    .background(PBTheme.interactive, in: Capsule())
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(PBTheme.ivory)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 40)
+                        .background(PBTheme.interactive, in: Capsule())
 
-                    if settings.trackFIR {
-                        HStack(spacing: 8) {
-                            chip("L", selected: score?.fairway == .left) { session.setFairway(.left) }
-                            chip("Hit", selected: score?.fairway == .hit) { session.setFairway(.hit) }
-                            chip("R", selected: score?.fairway == .right) { session.setFairway(.right) }
+                        if settings.trackFIR {
+                            statSection(title: "Fairway — Tee Shot") {
+                                chip("Left", selected: score?.fairway == .left) { session.setFairway(.left) }
+                                chip("Fairway Hit", selected: score?.fairway == .hit) { session.setFairway(.hit) }
+                                chip("Right", selected: score?.fairway == .right) { session.setFairway(.right) }
+                            }
                         }
-                    }
-                    if settings.trackGIR {
-                        HStack(spacing: 8) {
-                            chip("GIR", selected: score?.gir == .hit) { session.setGir(.hit) }
-                            chip("Miss", selected: score?.gir == .miss) { session.setGir(.miss) }
+                        if settings.trackGIR {
+                            statSection(title: "Green in Regulation", subtitle: "On green in par minus 2") {
+                                chip("Hit Green", selected: score?.gir == .hit) { session.setGir(.hit) }
+                                chip("Missed", selected: score?.gir == .miss) { session.setGir(.miss) }
+                            }
                         }
-                    }
-                    if settings.trackPutts {
-                        HStack(spacing: 8) {
-                            chip("1 putt", selected: score?.putts == 1) { session.setPutts(1) }
-                            chip("2 putts", selected: score?.putts == 2) { session.setPutts(2) }
-                            chip("3+ putts", selected: (score?.putts ?? 0) >= 3) { session.setPutts(3) }
+                        if settings.trackPutts {
+                            statSection(title: "Putts") {
+                                chip("0", selected: score?.putts == 0) { session.setPutts(0) }
+                                chip("1", selected: score?.putts == 1) { session.setPutts(1) }
+                                chip("2", selected: score?.putts == 2) { session.setPutts(2) }
+                                chip("3+", selected: (score?.putts ?? -1) >= 3) { session.setPutts(3) }
+                            }
                         }
-                    }
-                    if settings.trackPenalties {
-                        HStack(spacing: 8) {
-                            chip("No pen", selected: (score?.penalties ?? 0) == 0) { session.setPenalties(0) }
-                            chip("1 pen", selected: score?.penalties == 1) { session.setPenalties(1) }
-                            chip("2+ pen", selected: (score?.penalties ?? 0) >= 2) { session.setPenalties(2) }
+                        if settings.trackPenalties {
+                            statSection(title: "Penalties") {
+                                chip("None", selected: (score?.penalties ?? 0) == 0) { session.setPenalties(0) }
+                                chip("1 penalty", selected: score?.penalties == 1) { session.setPenalties(1) }
+                                chip("2+", selected: (score?.penalties ?? 0) >= 2) { session.setPenalties(2) }
+                            }
                         }
+                        PrimaryCTA(title: "Save score") {
+                            session.confirmScore()
+                            dismiss()
+                        }
+                        Button("End Round") {
+                            session.finishRound()
+                            dismiss()
+                        }
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(PBTheme.coral)
                     }
-                    PrimaryCTA(title: "Save score") {
-                        session.confirmScore()
-                        dismiss()
-                    }
-                    Button("End Round") {
-                        session.finishRound()
-                        dismiss()
-                    }
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(PBTheme.coral)
-                    Spacer()
+                    .padding(18)
                 }
-                .padding(18)
             }
             .navigationTitle(hole.map { "Hole \($0.number)" } ?? "Score")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         }
+    }
+
+    private func statSection<Content: View>(
+        title: String,
+        subtitle: String? = nil,
+        @ViewBuilder chips: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.system(size: 14, weight: .heavy))
+                .foregroundStyle(PBTheme.ivory)
+            if let subtitle {
+                Text(subtitle)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(PBTheme.mute)
+            }
+            HStack(spacing: 8) {
+                chips()
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {

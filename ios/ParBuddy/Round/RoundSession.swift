@@ -128,9 +128,18 @@ final class RoundSession: ObservableObject {
         round?.resolvedSettings.distanceUnit ?? .yards
     }
 
+    var usesLiveGPS: Bool {
+        guard let hole = currentHole else { return location.sample != nil }
+        return !GeoMath.shouldUseTeePreview(sample: location.sample, hole: hole)
+    }
+
+    var isTeePreview: Bool {
+        currentHole != nil && !usesLiveGPS
+    }
+
     var playerCoordinate: LatLon? {
         guard let hole = currentHole else { return location.sample?.coordinate }
-        if let sample = location.sample, !GeoMath.isOffCourse(player: sample.coordinate, hole: hole) {
+        if usesLiveGPS, let sample = location.sample {
             return sample.coordinate
         }
         return hole.tee
@@ -583,10 +592,9 @@ final class RoundSession: ObservableObject {
     private func refreshYardage() {
         guard let hole = currentHole else { return }
         let unit = distanceUnit
-        if let sample = location.sample {
-            let player = GeoMath.isOffCourse(player: sample.coordinate, hole: hole) ? hole.tee : sample.coordinate
+        if usesLiveGPS, let sample = location.sample {
             yardage = GeoMath.yardages(
-                player: player,
+                player: sample.coordinate,
                 hole: hole,
                 horizontalAccuracyMeters: sample.horizontalAccuracyMeters,
                 timestamp: sample.timestamp,
@@ -595,15 +603,8 @@ final class RoundSession: ObservableObject {
             if let next = advance.ingest(sample, holes: round?.course.holes ?? []) {
                 applyAutoAdvance(to: next)
             }
-        } else if let hole = currentHole {
-            // Tee-box preview so the HUD is useful before the first GPS lock.
-            yardage = GeoMath.yardages(
-                player: hole.tee,
-                hole: hole,
-                horizontalAccuracyMeters: 4,
-                timestamp: Date(),
-                unit: unit
-            )
+        } else {
+            yardage = GeoMath.teePreviewYardages(hole: hole, unit: unit)
         }
         recenterWaypointIfNeeded()
         glassesStatus = glasses.statusText
@@ -635,9 +636,6 @@ final class RoundSession: ObservableObject {
         )
         await glasses.sendHUD(snapshot)
         previewSnapshot = snapshot
-        if glasses.supportsDisplay == false {
-            glassesStatus = "Voice fallback · \(glasses.statusText)"
-        }
     }
 
     private func updateScore(hole: Int, mutate: (inout HoleScore) -> Void) {
