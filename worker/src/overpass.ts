@@ -16,23 +16,36 @@ interface OsmElement {
 }
 
 async function overpass(query: string): Promise<OsmElement[]> {
-  let lastError: unknown;
+  let lastError: unknown = new Error("No Overpass endpoints available");
   for (const endpoint of ENDPOINTS) {
     try {
       const res = await fetch(endpoint, {
         method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded;charset=UTF-8" },
+        headers: {
+          "content-type": "application/x-www-form-urlencoded;charset=UTF-8",
+          "user-agent": "ParBuddy/1.0 (+https://parbuddy.ourhootshouse.workers.dev)",
+          accept: "application/json",
+        },
         body: `data=${encodeURIComponent(query)}`,
+        signal: AbortSignal.timeout(8000),
       });
-      if (!res.ok) continue;
-      const json = (await res.json()) as { elements?: OsmElement[] };
-      return json.elements ?? [];
+      if (!res.ok) {
+        await res.body?.cancel();
+        throw new Error(`Overpass ${endpoint} returned HTTP ${res.status}`);
+      }
+      const json = (await res.json()) as { elements?: OsmElement[]; remark?: string };
+      if (!json || !Array.isArray(json.elements)) {
+        throw new Error(`Overpass ${endpoint} returned an invalid response`);
+      }
+      if (json.remark && /error|timed out|timeout/i.test(json.remark)) {
+        throw new Error(`Overpass ${endpoint}: ${json.remark}`);
+      }
+      return json.elements;
     } catch (err) {
       lastError = err;
     }
   }
-  if (lastError) throw lastError;
-  return [];
+  throw lastError;
 }
 
 function centerOf(el: OsmElement): LatLon | null {

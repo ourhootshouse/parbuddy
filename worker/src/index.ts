@@ -35,7 +35,14 @@ function edgeCache(): Cache | null {
   }
 }
 
-async function cached<T>(request: Request, env: Env, loader: () => Promise<T>): Promise<T> {
+function courseCacheKey(url: URL): Request {
+  // Avoid entries left by the previous search implementation, which cached upstream failures.
+  const key = new URL(url.toString());
+  key.searchParams.set("__parbuddy_cache", "2");
+  return new Request(key.toString(), { method: "GET" });
+}
+
+async function cached<T>(request: Request, env: Env, loader: () => Promise<T>, shouldCache: () => boolean = () => true): Promise<T> {
   const cache = edgeCache();
   if (cache) {
     const hit = await cache.match(request);
@@ -48,6 +55,7 @@ async function cached<T>(request: Request, env: Env, loader: () => Promise<T>): 
     if (kv) return kv as T;
   }
   const value = await loader();
+  if (!shouldCache()) return value;
   if (cache) {
     await cache.put(request, json(value));
   } else {
@@ -74,7 +82,7 @@ function mergeSummaries(groups: CourseSummary[][]): CourseSummary[] {
   return out.slice(0, 20);
 }
 
-async function searchCourses(env: Env, query: string, lat?: number, lon?: number): Promise<CourseSummary[]> {
+async function searchCourses(env: Env, query: string, onFailure: () => void, lat?: number, lon?: number): Promise<CourseSummary[]> {
   const demo = query ? searchDemoCourses(query) : demoSummaries();
   let golfkit: CourseSummary[] = [];
   if (env.GOLFKIT_API_KEY && query) {
@@ -82,6 +90,7 @@ async function searchCourses(env: Env, query: string, lat?: number, lon?: number
       golfkit = await searchGolfKit(env.GOLFKIT_API_KEY, query);
     } catch {
       golfkit = [];
+      onFailure();
     }
   }
   let osm: CourseSummary[] = [];
@@ -90,6 +99,7 @@ async function searchCourses(env: Env, query: string, lat?: number, lon?: number
       osm = await searchOsmCourses(query);
     } catch {
       osm = [];
+      onFailure();
     }
   }
   let merged = mergeSummaries([demo, golfkit, osm]);
@@ -102,7 +112,7 @@ async function searchCourses(env: Env, query: string, lat?: number, lon?: number
   return merged;
 }
 
-async function loadCourse(env: Env, id: string): Promise<CourseDetail | null> {
+async function loadCourse(env: Env, id: string, onFailure: () => void): Promise<CourseDetail | null> {
   const demo = findDemoCourse(id);
   if (demo) return demo;
   if (id.startsWith("golfkit:") && env.GOLFKIT_API_KEY) {
@@ -117,6 +127,7 @@ async function loadCourse(env: Env, id: string): Promise<CourseDetail | null> {
     try {
       return await getOsmCourse(id);
     } catch {
+      onFailure();
       return null;
     }
   }
@@ -180,18 +191,29 @@ export default {
       if ((url.searchParams.has("lat") && lat == null) || (url.searchParams.has("lon") && lon == null)) {
         return json({ error: "invalid_coordinates" }, 400);
       }
-      const cacheKey = new Request(url.toString(), { method: "GET" });
-      const courses = await cached(cacheKey, env, () => searchCourses(env, query ?? "", lat, lon));
-      return json({ courses, attribution: "Demo maps, OpenStreetMap ODbL, optional GolfKit" });
+      const cacheKey = courseCacheKey(url);
+      let failed = false;
+      const courses = await cached(
+        cacheKey,
+        env,
+        () => searchCourses(env, query ?? "", () => { failed = true; }, lat, lon),
+        () => !failed,
+      );
+      return json(
+        { courses, attribution: "Demo maps, OpenStreetMap ODbL, optional GolfKit" },
+        200,
+        failed ? { "cache-control": "no-store" } : {},
+      );
     }
 
     const courseMatch = /^\/v1\/courses\/([^/]+)$/.exec(url.pathname);
     if (courseMatch) {
       const id = sanitizeCourseId(courseMatch[1]);
       if (!id) return json({ error: "invalid_course_id" }, 400);
-      const cacheKey = new Request(url.toString(), { method: "GET" });
-      const course = await cached(cacheKey, env, () => loadCourse(env, id));
-      if (!course) return json({ error: "course_not_found" }, 404);
+      const cacheKey = courseCacheKey(url);
+      let failed = false;
+      const course = await cached(cacheKey, env, () => loadCourse(env, id, () => { failed = true; }), () => !failed);
+      if (!course) return json({ error: "course_not_found" }, 404, failed ? { "cache-control": "no-store" } : {});
       return json({ course: { ...course, summary: toSummary(course) } });
     }
 
