@@ -1,9 +1,38 @@
 import type { CourseDetail, CourseSummary, HoleGeometry, LatLon } from "./types";
 
 const ENDPOINTS = [
+  "https://overpass.openstreetmap.fr/api/interpreter",
   "https://overpass-api.de/api/interpreter",
   "https://overpass.kumi.systems/api/interpreter",
 ];
+
+const HEDGE_DELAY_MS = 1500;
+let preferredEndpoint: string | undefined;
+
+async function fetchOverpass(endpoint: string, query: string, cancellation: AbortSignal): Promise<OsmElement[]> {
+  const res = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "content-type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "user-agent": "ParBuddy/1.0 (+https://parbuddy.ourhootshouse.workers.dev)",
+      accept: "application/json",
+    },
+    body: `data=${encodeURIComponent(query)}`,
+    signal: AbortSignal.any([AbortSignal.timeout(8000), cancellation]),
+  });
+  if (!res.ok) {
+    await res.body?.cancel();
+    throw new Error(`Overpass ${endpoint} returned HTTP ${res.status}`);
+  }
+  const json = (await res.json()) as { elements?: OsmElement[]; remark?: string };
+  if (!json || !Array.isArray(json.elements)) {
+    throw new Error(`Overpass ${endpoint} returned an invalid response`);
+  }
+  if (json.remark && /error|timed out|timeout/i.test(json.remark)) {
+    throw new Error(`Overpass ${endpoint}: ${json.remark}`);
+  }
+  return json.elements;
+}
 
 interface OsmElement {
   type: string;
@@ -16,36 +45,53 @@ interface OsmElement {
 }
 
 async function overpass(query: string): Promise<OsmElement[]> {
-  let lastError: unknown = new Error("No Overpass endpoints available");
-  for (const endpoint of ENDPOINTS) {
-    try {
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: {
-          "content-type": "application/x-www-form-urlencoded;charset=UTF-8",
-          "user-agent": "ParBuddy/1.0 (+https://parbuddy.ourhootshouse.workers.dev)",
-          accept: "application/json",
-        },
-        body: `data=${encodeURIComponent(query)}`,
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!res.ok) {
-        await res.body?.cancel();
-        throw new Error(`Overpass ${endpoint} returned HTTP ${res.status}`);
-      }
-      const json = (await res.json()) as { elements?: OsmElement[]; remark?: string };
-      if (!json || !Array.isArray(json.elements)) {
-        throw new Error(`Overpass ${endpoint} returned an invalid response`);
-      }
-      if (json.remark && /error|timed out|timeout/i.test(json.remark)) {
-        throw new Error(`Overpass ${endpoint}: ${json.remark}`);
-      }
-      return json.elements;
-    } catch (err) {
-      lastError = err;
+  const endpoints = preferredEndpoint
+    ? [preferredEndpoint, ...ENDPOINTS.filter((endpoint) => endpoint !== preferredEndpoint)]
+    : [...ENDPOINTS];
+
+  return new Promise<OsmElement[]>((resolve, reject) => {
+    let next = 0;
+    let failures = 0;
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const controllers: AbortController[] = [];
+
+    function finish(): void {
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      for (const controller of controllers) controller.abort();
     }
-  }
-  throw lastError;
+
+    function launch(): void {
+      if (settled || next >= endpoints.length) return;
+      if (timer !== undefined) clearTimeout(timer);
+      const endpoint = endpoints[next++];
+      const controller = new AbortController();
+      controllers.push(controller);
+      if (next < endpoints.length) timer = setTimeout(launch, HEDGE_DELAY_MS);
+
+      fetchOverpass(endpoint, query, controller.signal).then(
+        (elements) => {
+          if (settled) return;
+          preferredEndpoint = endpoint;
+          finish();
+          resolve(elements);
+        },
+        (err: unknown) => {
+          if (settled) return;
+          failures++;
+          if (preferredEndpoint === endpoint) preferredEndpoint = undefined;
+          if (failures === endpoints.length) {
+            finish();
+            reject(err);
+          } else if (next < endpoints.length) {
+            launch();
+          }
+        },
+      );
+    }
+    launch();
+  });
 }
 
 function centerOf(el: OsmElement): LatLon | null {

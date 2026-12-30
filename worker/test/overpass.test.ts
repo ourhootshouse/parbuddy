@@ -39,13 +39,15 @@ describe("live Overpass search", () => {
   });
 
   it("falls back to another mirror after a timeout", async () => {
-    const fetchMock = vi.fn()
-      .mockRejectedValueOnce(new DOMException("Timed out", "TimeoutError"))
-      .mockResolvedValueOnce(osm([liveCourse]));
+    let attempts = 0;
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => {
+      if (attempts++ === 0) throw new DOMException("Timed out", "TimeoutError");
+      return osm([liveCourse]);
+    });
     vi.stubGlobal("fetch", fetchMock);
     const { body } = await search("Torrey fallback");
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(fetchMock.mock.calls[1][0]).toContain("overpass.kumi.systems");
+    expect(fetchMock.mock.calls[1][0]).not.toBe(fetchMock.mock.calls[0][0]);
     expect(body.courses.map(c => c.id)).toContain("osm:way:123");
   });
 
@@ -77,6 +79,23 @@ describe("live Overpass search", () => {
       });
     }
   }
+
+  it("starts another mirror before a hanging request times out", async () => {
+    let aborted = false;
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      if (fetchMock.mock.calls.length === 1) {
+        return await new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => { aborted = true; reject(new Error("aborted")); });
+        });
+      }
+      return osm([liveCourse]);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { body } = await search("Torrey hedging");
+    expect(body.courses.map(c => c.id)).toContain("osm:way:123");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(aborted).toBe(true);
+  });
 
   it("caches a successful search with no matches", async () => {
     const fetchMock = vi.fn(async () => osm());
