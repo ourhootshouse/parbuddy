@@ -115,9 +115,12 @@ final class DATGlassesBridge: GlassesBridging {
         try recorder.start(to: url, size: CGSize(width: 360, height: 640))
         recording = true
         frameToken = stream.videoFramePublisher.listen { [weak self] frame in
-            guard let self, self.recording, let image = frame.makeUIImage() else { return }
-            self.recorder.append(image)
-            onFrame?(image)
+            guard let image = frame.makeUIImage() else { return }
+            Task { @MainActor in
+                guard let self, self.recording else { return }
+                self.recorder.append(image)
+                onFrame?(image)
+            }
         }
         stream.start()
         try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
