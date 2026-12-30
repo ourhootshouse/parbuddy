@@ -60,7 +60,24 @@ final class DATGlassesBridge: GlassesBridging {
         }
     }
 
+    var requiresPairingConfirmation: Bool {
+        Wearables.shared.registrationState != .registered
+    }
+
     func connect() async {
+        do {
+            if Wearables.shared.registrationState != .registered {
+                isConnected = false
+                statusText = "Not paired"
+                return
+            }
+            try await startSession()
+        } catch {
+            statusText = error.localizedDescription
+        }
+    }
+
+    func beginRegistration() async {
         do {
             if Wearables.shared.registrationState != .registered {
                 try await Wearables.shared.startRegistration()
@@ -76,7 +93,7 @@ final class DATGlassesBridge: GlassesBridging {
             try? await startSession()
         }
         guard let display else {
-            statusText = "Audio fallback · no display"
+            statusText = "Glasses connected"
             return
         }
         do {

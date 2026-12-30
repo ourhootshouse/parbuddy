@@ -1,59 +1,94 @@
 import SwiftUI
 
+enum AppTab: Hashable {
+    case play
+    case history
+    case glasses
+}
+
 struct RootView: View {
     @StateObject private var session = RoundSession()
+    @State private var tab: AppTab = .play
 
     var body: some View {
         Group {
             if session.round != nil {
                 ActiveRoundView(session: session)
             } else {
-                TabView {
-                    CoursePickerView(session: session)
+                TabView(selection: $tab) {
+                    CoursePickerView(session: session, selectedTab: $tab)
                         .tabItem { Label("Play", systemImage: "flag.fill") }
-                    NavigationStack { HistoryView(session: session) }
+                        .tag(AppTab.play)
+                    NavigationStack { HistoryView(session: session, selectedTab: $tab) }
                         .tabItem { Label("History", systemImage: "clock") }
-                    SettingsView(session: session)
+                        .tag(AppTab.history)
+                    GlassesHubView(session: session)
                         .tabItem { Label("Glasses", systemImage: "eyeglasses") }
+                        .tag(AppTab.glasses)
                 }
                 .tint(PBTheme.emerald)
+                .toolbarBackground(.ultraThinMaterial, for: .tabBar)
+                .toolbarBackground(.visible, for: .tabBar)
             }
         }
         .preferredColorScheme(.dark)
         .onOpenURL { url in
             Task { await session.handleOpenURL(url) }
         }
+        .sheet(isPresented: $session.showPairingConfirmation) {
+            PairingConfirmationSheet(session: session)
+                .presentationDetents([.medium])
+        }
     }
 }
 
-struct SettingsView: View {
+struct PairingConfirmationSheet: View {
     @ObservedObject var session: RoundSession
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        ZStack {
-            FairwayBackground()
-            VStack(alignment: .leading, spacing: 16) {
-                Text("Glasses")
-                    .font(.system(size: 32, weight: .heavy))
-                    .foregroundStyle(PBTheme.ivory)
-                Text(session.glassesStatus)
-                    .foregroundStyle(PBTheme.mute)
-                Text("The HUD shows hole, par, back/center/front with the same green/yellow/red coding as the iPhone, then sleeps so it stays out of your sightline at address. Wake it with a Neural Band or temple gesture.")
-                    .foregroundStyle(PBTheme.ivory)
-                Button("Connect glasses") {
-                    Task { await session.glasses.connect() }
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 12) {
+                Image(systemName: "eyeglasses")
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(PBTheme.emerald)
+                    .frame(width: 48, height: 48)
+                    .background(PBTheme.emerald.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Pair Meta Ray-Ban Glasses")
+                        .font(.system(size: 20, weight: .heavy))
+                        .foregroundStyle(PBTheme.ivory)
+                    Text("Meta AI companion app")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(PBTheme.mute)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(PBTheme.emerald)
-                Button("Speak yardage") { session.speakYardage() }
-                    .buttonStyle(.bordered)
-                if session.permissionDenied {
-                    Text("Camera permission was denied. Recording stays off until you allow it. A demo clip can still be traced on this phone.")
-                        .foregroundStyle(PBTheme.amber)
-                }
-                Spacer()
             }
-            .padding(18)
+            Text("Pairing opens the Meta AI companion app to link your Ray-Ban Display glasses. If Meta AI isn't installed yet, Safari/Chrome will open meta.ai.")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(PBTheme.ivory)
+            PrimaryCTA(title: "Continue to Meta AI", icon: "arrow.up.right") {
+                Task { await session.confirmPairing() }
+                dismiss()
+            }
+            Button {
+                PBHaptics.tap()
+                session.useSimulatedGlassesInstead()
+                dismiss()
+            } label: {
+                Text("Use Simulated Glasses Instead")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(PBTheme.ivory)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .background(PBTheme.interactive, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(PBTheme.hairline, lineWidth: 1)
+                    )
+            }
+            .buttonStyle(PressableButtonStyle())
+            Spacer()
         }
+        .padding(22)
+        .background(PBTheme.canvas.ignoresSafeArea())
     }
 }

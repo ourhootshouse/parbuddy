@@ -66,6 +66,14 @@ struct CourseDetail: Codable, Hashable, Sendable, Identifiable {
         copy.holeCount = copy.holes.count
         return copy
     }
+
+    var totalPar: Int {
+        holes.map(\.par).reduce(0, +)
+    }
+
+    func totalYards(teeId: String) -> Int {
+        holes.compactMap { $0.teeYards?[teeId] ?? $0.yards }.reduce(0, +)
+    }
 }
 
 enum FairwayResult: String, Codable, Sendable, CaseIterable {
@@ -132,6 +140,53 @@ enum RoundLength: String, Codable, Sendable, CaseIterable, Identifiable {
     }
 }
 
+enum GlassesHUDMode: String, Codable, Sendable, CaseIterable, Identifiable {
+    case live
+    case simulated
+    case off
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .live: return "Live Meta Glasses"
+        case .simulated: return "Simulated HUD Preview"
+        case .off: return "Off"
+        }
+    }
+
+    var shortTitle: String {
+        switch self {
+        case .live: return "Live"
+        case .simulated: return "Simulated"
+        case .off: return "Off"
+        }
+    }
+}
+
+enum GlassesConnectionState: String, Equatable, Sendable {
+    case connected
+    case simulated
+    case offline
+
+    var label: String {
+        switch self {
+        case .connected: return "Connected"
+        case .simulated: return "Simulated"
+        case .offline: return "Offline"
+        }
+    }
+}
+
+struct CourseCardInfo: Equatable, Sendable, Identifiable {
+    var summary: CourseSummary
+    var par: Int?
+    var teeCount: Int
+    var offlineReady: Bool
+
+    var id: String { summary.id }
+}
+
 struct RoundSettings: Codable, Hashable, Sendable {
     var trackPutts: Bool = true
     var trackFIR: Bool = true
@@ -139,6 +194,40 @@ struct RoundSettings: Codable, Hashable, Sendable {
     var trackPenalties: Bool = false
     var distanceUnit: DistanceUnit = .yards
     var keepScreenOn: Bool = true
+    var glassesHUDMode: GlassesHUDMode = .simulated
+    var voiceYardageAnnouncements: Bool = true
+
+    init(
+        trackPutts: Bool = true,
+        trackFIR: Bool = true,
+        trackGIR: Bool = true,
+        trackPenalties: Bool = false,
+        distanceUnit: DistanceUnit = .yards,
+        keepScreenOn: Bool = true,
+        glassesHUDMode: GlassesHUDMode = .simulated,
+        voiceYardageAnnouncements: Bool = true
+    ) {
+        self.trackPutts = trackPutts
+        self.trackFIR = trackFIR
+        self.trackGIR = trackGIR
+        self.trackPenalties = trackPenalties
+        self.distanceUnit = distanceUnit
+        self.keepScreenOn = keepScreenOn
+        self.glassesHUDMode = glassesHUDMode
+        self.voiceYardageAnnouncements = voiceYardageAnnouncements
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        trackPutts = try container.decodeIfPresent(Bool.self, forKey: .trackPutts) ?? true
+        trackFIR = try container.decodeIfPresent(Bool.self, forKey: .trackFIR) ?? true
+        trackGIR = try container.decodeIfPresent(Bool.self, forKey: .trackGIR) ?? true
+        trackPenalties = try container.decodeIfPresent(Bool.self, forKey: .trackPenalties) ?? false
+        distanceUnit = try container.decodeIfPresent(DistanceUnit.self, forKey: .distanceUnit) ?? .yards
+        keepScreenOn = try container.decodeIfPresent(Bool.self, forKey: .keepScreenOn) ?? true
+        glassesHUDMode = try container.decodeIfPresent(GlassesHUDMode.self, forKey: .glassesHUDMode) ?? .simulated
+        voiceYardageAnnouncements = try container.decodeIfPresent(Bool.self, forKey: .voiceYardageAnnouncements) ?? true
+    }
 }
 
 struct RoundSetup: Equatable, Sendable {
@@ -211,6 +300,7 @@ struct YardageFix: Equatable, Sendable {
     var isStale: Bool
     var warning: String?
     var unit: DistanceUnit = .yards
+    var isTeePreview: Bool = false
 }
 
 struct TargetSplit: Equatable, Sendable {

@@ -32,11 +32,20 @@ protocol GlassesBridging: AnyObject {
     var onScoreConfirm: (() -> Void)? { get set }
     var onScorePrompt: (() -> Void)? { get set }
 
+    var requiresPairingConfirmation: Bool { get }
+
     func configure()
     func handleOpenURL(_ url: URL) async
     func connect() async
+    func beginRegistration() async
     func sendHUD(_ snapshot: HUDSnapshot) async
     func sendScorePrompt(hole: Int, par: Int, strokes: Int) async
     func sleepHUD() async
     func recordShotClip(to url: URL, seconds: TimeInterval, onFrame: ((Any) -> Void)?) async throws
+}
+
+extension GlassesBridging {
+    var requiresPairingConfirmation: Bool { false }
+
+    func beginRegistration() async {}
 }

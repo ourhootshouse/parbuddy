@@ -14,95 +14,40 @@ struct RoundSetupView: View {
     @State private var trackPenalties = false
     @State private var unit: DistanceUnit = .yards
     @State private var keepScreenOn = true
+    @State private var glassesMode: GlassesHUDMode = .simulated
+    @State private var voiceAnnouncements = true
 
     init(session: RoundSession, course: CourseDetail) {
         self.session = session
         self.course = course
         _teeId = State(initialValue: course.tees.first(where: { $0.id == "white" })?.id ?? course.tees.first?.id ?? "white")
+        _glassesMode = State(initialValue: session.glassesMode)
+        _voiceAnnouncements = State(initialValue: session.voiceAnnouncementsEnabled)
+    }
+
+    private var selectedTee: TeeSet? {
+        course.tees.first(where: { $0.id == teeId })
     }
 
     var body: some View {
-        ZStack {
+        ZStack(alignment: .bottom) {
             FairwayBackground()
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    Text(course.name)
-                        .font(.system(size: 28, weight: .heavy))
-                        .foregroundStyle(PBTheme.ivory)
-                    Text(course.city ?? "Round setup")
-                        .foregroundStyle(PBTheme.mute)
-
-                    section("Tees") {
-                        Picker("Tee", selection: $teeId) {
-                            ForEach(course.tees) { tee in
-                                Text(teeLabel(tee)).tag(tee.id)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                    }
-
-                    section("Round") {
-                        Picker("Length", selection: $length) {
-                            ForEach(RoundLength.allCases) { option in
-                                Text(option.title).tag(option)
-                            }
-                        }
-                        .pickerStyle(.inline)
-                        if length == .custom || length == .eighteen {
-                            Stepper("Starting hole \(startingHole)", value: $startingHole, in: 1...max(course.holes.count, 1))
-                                .foregroundStyle(PBTheme.ivory)
-                        }
-                    }
-
-                    section("Tracking") {
-                        Toggle("Putts", isOn: $trackPutts)
-                        Toggle("Tee accuracy (FIR)", isOn: $trackFIR)
-                        Toggle("Greens in regulation", isOn: $trackGIR)
-                        Toggle("Penalties", isOn: $trackPenalties)
-                    }
-                    .tint(PBTheme.emerald)
-                    .foregroundStyle(PBTheme.ivory)
-
-                    section("Display") {
-                        Picker("Units", selection: $unit) {
-                            ForEach(DistanceUnit.allCases) { option in
-                                Text(option.label).tag(option)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        Toggle("Keep GPS screen on", isOn: $keepScreenOn)
-                            .tint(PBTheme.emerald)
-                            .foregroundStyle(PBTheme.ivory)
-                    }
-
-                    Button {
-                        let setup = RoundSetup(
-                            teeId: teeId,
-                            length: length,
-                            startingHole: startingHole,
-                            settings: RoundSettings(
-                                trackPutts: trackPutts,
-                                trackFIR: trackFIR,
-                                trackGIR: trackGIR,
-                                trackPenalties: trackPenalties,
-                                distanceUnit: unit,
-                                keepScreenOn: keepScreenOn
-                            )
-                        )
-                        session.startRound(course: course, setup: setup)
-                    } label: {
-                        Text("Start round")
-                            .font(.system(size: 18, weight: .heavy))
-                            .frame(maxWidth: .infinity, minHeight: 54)
-                            .background(PBTheme.emerald, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .foregroundStyle(PBTheme.slate)
-                    }
+                VStack(alignment: .leading, spacing: 16) {
+                    hero
+                    teeSelector
+                    formatCard
+                    settingsCard
+                    trackingCard
                 }
                 .padding(18)
+                .padding(.bottom, 108)
             }
+            startBar
         }
         .navigationTitle("Round Setup")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(PBTheme.canvas.opacity(0.9), for: .navigationBar)
         .onChange(of: length) { _, newValue in
             switch newValue {
             case .frontNine: startingHole = 1
@@ -113,19 +58,219 @@ struct RoundSetupView: View {
         }
     }
 
-    private func teeLabel(_ tee: TeeSet) -> String {
-        let yards = course.holes.compactMap { $0.teeYards?[tee.id] ?? $0.yards }.reduce(0, +)
-        return yards > 0 ? "\(tee.name)" : tee.name
+    private var hero: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(course.name)
+                .font(.system(size: 28, weight: .heavy))
+                .foregroundStyle(PBTheme.ivory)
+            Text(course.city ?? "Round setup")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(PBTheme.mute)
+            HStack(spacing: 8) {
+                MetaPill(text: "\(course.holeCount) Holes", tint: PBTheme.ivory)
+                MetaPill(text: "Par \(course.totalPar)", tint: PBTheme.amber)
+                let yards = course.totalYards(teeId: teeId)
+                if yards > 0 {
+                    MetaPill(text: "\(yards) yd", tint: PBTheme.emerald)
+                }
+            }
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .pbCard()
     }
 
-    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title.uppercased())
-                .font(.system(size: 12, weight: .bold))
+    private var teeSelector: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("TEES")
+                .font(.system(size: 12, weight: .heavy))
                 .foregroundStyle(PBTheme.mute)
-            content()
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(course.tees) { tee in
+                        Button {
+                            PBHaptics.tap()
+                            teeId = tee.id
+                        } label: {
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(spacing: 8) {
+                                    TeeDot(tee: tee, size: 14)
+                                    Text(tee.name)
+                                        .font(.system(size: 15, weight: .bold))
+                                        .foregroundStyle(PBTheme.ivory)
+                                }
+                                Text("\(course.totalYards(teeId: tee.id)) yd")
+                                    .font(.pbNumber(18, weight: .heavy))
+                                    .foregroundStyle(PBTheme.ivory)
+                                Text(ratingLine(tee))
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(PBTheme.mute)
+                            }
+                            .padding(14)
+                            .frame(width: 132, alignment: .leading)
+                            .background(teeId == tee.id ? PBTheme.emerald.opacity(0.16) : PBTheme.interactive, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .stroke(teeId == tee.id ? PBTheme.emerald : PBTheme.hairline, lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(PressableButtonStyle())
+                    }
+                }
+            }
         }
-        .padding(14)
-        .background(PBTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(16)
+        .pbCard()
+    }
+
+    private var formatCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("ROUND FORMAT")
+                .font(.system(size: 12, weight: .heavy))
+                .foregroundStyle(PBTheme.mute)
+            SegmentedPills(
+                options: [RoundLength.eighteen, .frontNine, .backNine],
+                selection: $length,
+                title: { option in
+                    switch option {
+                    case .eighteen: return "18 Holes"
+                    case .frontNine: return "Front 9"
+                    case .backNine: return "Back 9"
+                    case .custom: return "Custom"
+                    }
+                }
+            )
+            HStack {
+                Text("Starting hole")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(PBTheme.ivory)
+                Spacer()
+                HStack(spacing: 8) {
+                    stepperButton("minus") {
+                        startingHole = max(1, startingHole - 1)
+                        length = .custom
+                    }
+                    Text("\(startingHole)")
+                        .font(.pbNumber(18, weight: .heavy))
+                        .foregroundStyle(PBTheme.ivory)
+                        .frame(minWidth: 28)
+                    stepperButton("plus") {
+                        startingHole = min(course.holes.count, startingHole + 1)
+                        length = .custom
+                    }
+                }
+            }
+            .frame(minHeight: 44)
+        }
+        .padding(16)
+        .pbCard()
+    }
+
+    private var settingsCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("SETTINGS")
+                .font(.system(size: 12, weight: .heavy))
+                .foregroundStyle(PBTheme.mute)
+            SettingsRow(icon: "ruler", title: "Distance Units") {
+                SegmentedPills(options: DistanceUnit.allCases, selection: $unit, title: \.label)
+                    .frame(width: 168)
+            }
+            SettingsRow(icon: "sun.max.fill", title: "Keep Screen On") {
+                Toggle("", isOn: $keepScreenOn)
+                    .labelsHidden()
+                    .tint(PBTheme.emerald)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                SettingsRow(icon: "eyeglasses", title: "Glasses HUD Mode") {
+                    EmptyView()
+                }
+                SegmentedPills(
+                    options: GlassesHUDMode.allCases,
+                    selection: $glassesMode,
+                    title: \.shortTitle
+                )
+            }
+            SettingsRow(icon: "speaker.wave.2.fill", title: "Voice Yardage") {
+                Toggle("", isOn: $voiceAnnouncements)
+                    .labelsHidden()
+                    .tint(PBTheme.emerald)
+            }
+        }
+        .padding(16)
+        .pbCard()
+    }
+
+    private var trackingCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("TRACKING")
+                .font(.system(size: 12, weight: .heavy))
+                .foregroundStyle(PBTheme.mute)
+            toggleRow("Putts", isOn: $trackPutts)
+            toggleRow("Fairways", isOn: $trackFIR)
+            toggleRow("Greens in regulation", isOn: $trackGIR)
+            toggleRow("Penalties", isOn: $trackPenalties)
+        }
+        .padding(16)
+        .pbCard()
+    }
+
+    private var startBar: some View {
+        VStack(spacing: 0) {
+            LinearGradient(colors: [PBTheme.canvas.opacity(0), PBTheme.canvas.opacity(0.92)], startPoint: .top, endPoint: .bottom)
+                .frame(height: 18)
+            PrimaryCTA(title: "Start Round", icon: "flag.fill") {
+                session.setGlassesMode(glassesMode)
+                session.setVoiceAnnouncementsEnabled(voiceAnnouncements)
+                if glassesMode == .live, session.glasses.requiresPairingConfirmation {
+                    session.requestPairing()
+                }
+                let setup = RoundSetup(
+                    teeId: teeId,
+                    length: length,
+                    startingHole: startingHole,
+                    settings: RoundSettings(
+                        trackPutts: trackPutts,
+                        trackFIR: trackFIR,
+                        trackGIR: trackGIR,
+                        trackPenalties: trackPenalties,
+                        distanceUnit: unit,
+                        keepScreenOn: keepScreenOn,
+                        glassesHUDMode: glassesMode,
+                        voiceYardageAnnouncements: voiceAnnouncements
+                    )
+                )
+                session.startRound(course: course, setup: setup)
+            }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 12)
+            .background(.ultraThinMaterial)
+        }
+    }
+
+    private func toggleRow(_ title: String, isOn: Binding<Bool>) -> some View {
+        Toggle(title, isOn: isOn)
+            .tint(PBTheme.emerald)
+            .foregroundStyle(PBTheme.ivory)
+            .frame(minHeight: 44)
+    }
+
+    private func stepperButton(_ systemName: String, action: @escaping () -> Void) -> some View {
+        Button {
+            PBHaptics.tap()
+            action()
+        } label: {
+            Image(systemName: systemName)
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(PBTheme.ivory)
+                .frame(width: 36, height: 36)
+                .background(PBTheme.interactive, in: Circle())
+        }
+        .buttonStyle(PressableButtonStyle())
+    }
+
+    private func ratingLine(_ tee: TeeSet) -> String {
+        let rating = tee.rating.map { String(format: "%.1f", $0) } ?? "—"
+        let slope = tee.slope.map(String.init) ?? "—"
+        return "\(rating) / \(slope)"
     }
 }
