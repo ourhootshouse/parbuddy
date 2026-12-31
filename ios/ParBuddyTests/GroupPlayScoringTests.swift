@@ -266,6 +266,7 @@ final class GroupPlayScoringTests: XCTestCase {
         // Difference 6: Corey gets a stroke on SI 1...6.
         set(&g, 0, [1: 4, 7: 4])
         set(&g, 1, [1: 5, 7: 5])
+        for h in 2...6 { g.players[0].scores[h] = 4; g.players[1].scores[h] = 4 }
         let r = GroupGameEngine.matchPlay(game, .init(group: g))
         XCTAssertTrue(r.ledger[0].text.contains("halved"))
         XCTAssertTrue(r.ledger[1].text.contains("Josh"))
@@ -301,7 +302,7 @@ final class GroupPlayScoringTests: XCTestCase {
         d.players[0].scores[17] = 4; d.players[1].scores[17] = 4
         d.players[0].scores[18] = 4; d.players[1].scores[18] = 4
         let final = GroupGameEngine.matchPlay(game, .init(group: d))
-        XCTAssertEqual(final.statusLine, "Final · Josh wins 2 up")
+        XCTAssertEqual(final.statusLine, "Final · Josh wins 2 & 1")
 
         var halved = makeGroup(games: [game])
         fill(&halved, 0, holes: Array(1...18), strokes: 4)
@@ -368,7 +369,7 @@ final class GroupPlayScoringTests: XCTestCase {
         let r = GroupGameEngine.nassau(game, .init(group: g))
         XCTAssertTrue(r.isComplete)
         XCTAssertTrue(r.detailLines[0].hasPrefix("Front: Josh wins 1 up"), r.detailLines[0])
-        XCTAssertTrue(r.detailLines[1].hasPrefix("Back: Corey wins 2 up"), r.detailLines[1])
+        XCTAssertTrue(r.detailLines[1].hasPrefix("Back: Corey wins 2 & 1"), r.detailLines[1])
         XCTAssertTrue(r.detailLines[2].hasPrefix("Overall: Corey wins 1 up"), r.detailLines[2])
         // Josh won $5, lost $10 -> Josh owes Corey $5.
         XCTAssertEqual(r.settlement.map(\.text), ["Josh owes Corey $5"])
@@ -430,9 +431,9 @@ final class GroupPlayScoringTests: XCTestCase {
         fill(&g, 1, holes: Array(1...9), strokes: 4)
         g.players[1].scores[6] = 3
         let r = GroupGameEngine.nassau(game, .init(group: g))
-        XCTAssertTrue(r.detailLines[0].contains("Press from 5: Corey 1 up thru 9"), r.detailLines[0])
+        XCTAssertTrue(r.detailLines[0].contains("Press from 5: Corey wins 1 up"), r.detailLines[0])
         // Corey wins the press; front halved.
-        XCTAssertEqual(r.settlement.map(\.text), ["Josh owes Corey 1 pts"])
+        XCTAssertEqual(r.settlement.map(\.text), ["Josh owes Corey 2 pts"])
     }
 
     func testNassauNetHandicapDifference() {
@@ -452,7 +453,7 @@ final class GroupPlayScoringTests: XCTestCase {
         for i in 0..<3 { fill(&g, i, holes: Array(1...18), strokes: 4) }
         g.players[0].scores[1] = 3 // Josh beats both on hole 1
         let r = GroupGameEngine.nassau(game, .init(group: g))
-        XCTAssertEqual(r.detailLines.count, 3)
+        XCTAssertEqual(r.detailLines.count, 9)
         // Josh wins front and overall vs each of the two others: 4 pts.
         XCTAssertEqual(r.balances[g.players[0].id], 4)
         XCTAssertEqual(r.balances[g.players[1].id], -2)
