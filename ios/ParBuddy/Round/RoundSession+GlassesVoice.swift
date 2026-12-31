@@ -16,6 +16,25 @@ extension RoundSession {
         voiceController.onCommand = { [weak self] cmd in
             self?.handleVoiceCommand(cmd)
         }
+        speaker.willStart = { [weak self] in
+            self?.voiceController.pauseForSpeech()
+        }
+        speaker.didEnd = { [weak self] in
+            guard let self else { return }
+            let resumedListening = self.voiceController.resumeAfterSpeech()
+            if !resumedListening {
+                self.speaker.releasePlaybackSession()
+            }
+        }
+        speaker.audioUsedElsewhere = { [weak self] in
+            self?.isRecording ?? false
+        }
+        voiceController.isSpeechOutputActive = { [weak self] in
+            self?.speaker.isSpeaking ?? false
+        }
+        voiceController.onListenRequested = { [weak self] in
+            self?.speaker.stop()
+        }
     }
 
     func setVoiceScoringEnabled(_ enabled: Bool) {

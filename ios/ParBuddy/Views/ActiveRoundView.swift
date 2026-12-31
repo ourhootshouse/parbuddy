@@ -25,7 +25,24 @@ struct ActiveRoundView: View {
                             .padding(.top, 6)
                     }
                     Spacer()
-                    if let toast = session.hudToast {
+                    if let caption = session.speaker.caption {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: session.speaker.isSpeaking ? "speaker.wave.2.fill" : "speaker.fill")
+                                .foregroundStyle(PBTheme.sage)
+                                .accessibilityHidden(true)
+                            Text(caption)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(PBTheme.ivory)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 8)
+                        .allowsHitTesting(false)
+                    } else if let toast = session.hudToast {
                         Text(toast)
                             .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(PBTheme.ivory)
@@ -212,7 +229,7 @@ struct ActiveRoundView: View {
         )
         .onTapGesture {
             PBHaptics.tap()
-            session.speakYardage()
+            session.speakYardage(force: true)
         }
     }
 
@@ -285,9 +302,15 @@ struct ActiveRoundView: View {
             ) {
                 session.triggerPushToTalk()
             }
-            dockButton("Speak", icon: "speaker.wave.2.fill", fill: PBTheme.interactive) {
-                session.speakYardage()
+            dockButton(
+                session.speaker.isSpeaking ? "Stop" : "Speak",
+                icon: session.speaker.isSpeaking ? "stop.fill" : "speaker.wave.2.fill",
+                fill: session.speaker.isSpeaking ? PBTheme.sage.opacity(0.32) : PBTheme.interactive
+            ) {
+                session.toggleSpokenYardage()
             }
+            .accessibilityLabel(session.speaker.isSpeaking ? "Stop speaking" : "Speak yardage")
+            .accessibilityHint("Reads the hole and distances to the middle, front, and back of the green aloud.")
         }
         .padding(8)
         .background(.ultraThinMaterial, in: Capsule())

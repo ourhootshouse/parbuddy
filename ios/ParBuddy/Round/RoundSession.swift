@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Photos
 import UIKit
@@ -60,6 +61,7 @@ final class RoundSession: ObservableObject {
     private var hudSleepTask: Task<Void, Never>?
     private var locationTask: Task<Void, Never>?
     private let defaults: UserDefaults
+    private var speakerSubscription: AnyCancellable?
 
     init(
         store: RoundStore = .applicationSupport(),
@@ -99,6 +101,9 @@ final class RoundSession: ObservableObject {
         self.glasses.configure()
         bindGlassesCallbacks()
         bindVoiceController()
+        speakerSubscription = speaker.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
         if glassesMode == .simulated {
             Task { await self.glasses.connect() }
         }
@@ -249,6 +254,7 @@ final class RoundSession: ObservableObject {
 
     func finishRound() {
         guard var round else { return }
+        speaker.stop()
         round.endedAt = Date()
         SocialStore.shared.syncRoundFinished(round)
         store.upsertHistory(round)
@@ -471,10 +477,60 @@ final class RoundSession: ObservableObject {
     func speakYardage(force: Bool = false) {
         guard force || voiceAnnouncementsEnabled else { return }
         guard let hole = currentHole else {
-            speaker.speak("Simulated glasses HUD. Hole \(previewSnapshot.hole), par \(previewSnapshot.par). \(previewSnapshot.center) to the center.")
+            let p = previewSnapshot
+            let digits: (String) -> Int? = { Int($0.filter { $0.isNumber }) }
+            speaker.speakNow("Demo preview. " + YardagePhrase(
+                hole: p.hole, par: p.par, center: digits(p.center),
+                front: digits(p.front), back: digits(p.back)
+            ).text())
             return
         }
-        speaker.speakYardage(hole: hole.number, par: hole.par, center: yardage.center, toPar: toParText, unit: distanceUnit)
+
+        // Use the newest GPS reading rather than waiting for the next refresh.
+        let unit = distanceUnit
+        var fix: YardageFix
+        var position: YardagePhrase.Position = .live
+        if !GeoMath.shouldUseTeePreview(sample: location.sample, hole: hole), let sample = location.sample {
+            fix = GeoMath.yardages(
+                player: sample.coordinate, hole: hole,
+                horizontalAccuracyMeters: sample.horizontalAccuracyMeters,
+                timestamp: sample.timestamp, unit: unit
+            )
+        } else {
+            fix = GeoMath.teePreviewYardages(hole: hole, unit: unit)
+            if let sample = location.sample, sample.horizontalAccuracyMeters >= 0,
+               GeoMath.isOffCourse(player: sample.coordinate, hole: hole) {
+                position = .offCourse
+            } else {
+                position = .gpsUnavailable
+            }
+        }
+
+        var phrase = YardagePhrase(
+            hole: hole.number, par: hole.par, center: fix.center,
+            front: fix.front, back: fix.back,
+            toPar: (round?.scores.contains(where: { $0.strokes != nil }) ?? false) ? toParText : nil,
+            unit: unit, position: position, isStale: fix.isStale
+        )
+        if !waypointMoved, let playsLike, playsLike.actualDistance == fix.center, playsLike.unit == unit {
+            phrase.playsLike = playsLike.playsLikeDistance
+        }
+        if let h = holeHazards.first, h.unit == unit {
+            let side = h.sideLabel == "L" ? "left" : (h.sideLabel == "R" ? "right" : nil)
+            phrase.hazard = YardagePhrase.Hazard(
+                kind: h.hazard.kind == .water ? "water" : "a bunker",
+                side: side, distance: h.frontDistance
+            )
+        }
+        speaker.speakNow(phrase.text())
+    }
+
+    func toggleSpokenYardage() {
+        if speaker.isSpeaking {
+            speaker.stop()
+        } else {
+            speakYardage(force: true)
+        }
     }
 
     func setGlassesMode(_ mode: GlassesHUDMode) {
