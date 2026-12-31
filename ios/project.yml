@@ -65,6 +65,7 @@ targets:
           - applinks:parbuddy.ourhootshouse.workers.dev
         com.apple.developer.networking.HotspotConfiguration: true
         keychain-access-groups:
+          - "$(AppIdentifierPrefix)com.ourhootshouse.parbuddy"
           - "$(AppIdentifierPrefix)com.ourhootshouse.parbuddy.shared"
     info:
       path: ParBuddy/Info.plist
