@@ -247,7 +247,7 @@ final class DATGlassesBridge: GlassesBridging {
             return
         }
         do {
-            try await display.send(HUDLayout.yardage(snapshot))
+            try await display.send(HUDLayout.yardage(snapshot, fallback: displayFallback))
             isConnected = true
             supportsDisplay = true
         } catch {
@@ -264,10 +264,23 @@ final class DATGlassesBridge: GlassesBridging {
             return
         }
         do {
-            try await display.send(HUDLayout.scorePrompt(hole: hole, par: par, strokes: strokes))
+            try await display.send(HUDLayout.scorePrompt(hole: hole, par: par, strokes: strokes, fallback: displayFallback))
             statusText = "Score H\(hole) · \(strokes)"
         } catch {
             statusText = error.localizedDescription
+        }
+    }
+
+    /// Display buttons work independently of the beta Inputs capability.
+    /// Show them only while the Inputs capability is unavailable or inactive.
+    private var displayFallback: HUDFallback? {
+        if let inputs, inputs.state == .active { return nil }
+        return HUDFallback { [weak self] action in
+            Task { @MainActor in
+                guard let self else { return }
+                self.diag.log("Glasses display button: \(action.logDescription)")
+                self.perform(action)
+            }
         }
     }
 
@@ -329,6 +342,7 @@ final class DATGlassesBridge: GlassesBridging {
 
     private func handleInput(_ event: InputEvent) {
         inputEventCount += 1
+        inputsRetryAttempt = 0
         let input = GlassesInput(event)
         let action = inputMapper.action(for: input)
         diag.log("Glasses input #\(inputEventCount): \(input.logDescription) → \(action.logDescription)")
@@ -414,9 +428,11 @@ final class DATGlassesBridge: GlassesBridging {
         sessionTask = Task { [weak self] in
             for await state in states {
                 guard let self else { return }
+                guard self.session === created else { return }
                 self.diag.update(session: String(describing: state))
                 switch state {
                 case .started:
+                    self.isConnected = true
                     let resumed = self.sessionPaused
                     self.sessionPaused = false
                     await self.attachCapabilities(on: created, restartInputs: resumed)
@@ -490,6 +506,7 @@ final class DATGlassesBridge: GlassesBridging {
         let configuration = InputsConfiguration(sources: Self.inputSources, consumeBack: false)
         do {
             guard let attached = try session.addInputs(configuration: configuration) else {
+                diag.recordInputsFailure("addInputs returned nil; the device session was not started")
                 diag.setInputsStatus("Failed: addInputs returned nil (\(reason))")
                 diag.log("Attaching glasses inputs returned nil (\(reason))")
                 scheduleInputsRetry(on: session)
@@ -498,7 +515,6 @@ final class DATGlassesBridge: GlassesBridging {
             inputs = attached
             inputsGeneration += 1
             let generation = inputsGeneration
-            inputsRetryAttempt = 0
             diag.setInputsStatus("Attached (\(reason)); state \(attached.state); sources \(sourceList)")
             diag.log("Glasses inputs attached (\(reason)); state=\(attached.state); sources=\(sourceList)")
             inputsStateToken = attached.statePublisher.listen { [weak self] state in
@@ -511,8 +527,8 @@ final class DATGlassesBridge: GlassesBridging {
             inputsErrorToken = attached.errorPublisher.listen { [weak self] error in
                 Task { @MainActor in
                     guard let self, self.inputsGeneration == generation else { return }
+                    self.diag.recordInputsFailure("\(error) — \(error.description)")
                     self.diag.log("Glasses inputs error: \(error) — \(error.description)")
-                    self.diag.setInputsStatus("Error: \(error) — \(error.description)")
                     self.detachInputs(reason: "inputs error \(error)")
                     if let current = self.session, current.state == .started {
                         self.scheduleInputsRetry(on: current)
@@ -533,6 +549,7 @@ final class DATGlassesBridge: GlassesBridging {
                 }
             }
         } catch {
+            diag.recordInputsFailure(PairingDiagnosticsFormat.describe(error))
             diag.setInputsStatus("Failed: \(PairingDiagnosticsFormat.describe(error)) (\(reason))")
             diag.log("Attaching glasses inputs failed (\(reason)): \(PairingDiagnosticsFormat.describe(error))")
             scheduleInputsRetry(on: session)

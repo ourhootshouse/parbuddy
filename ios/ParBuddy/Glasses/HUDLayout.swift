@@ -1,8 +1,16 @@
 import MWDATDisplay
 import UIKit
 
+struct HUDFallback {
+    let perform: @Sendable (GlassesInputAction) -> Void
+
+    func button(_ label: String, _ action: GlassesInputAction, primary: Bool = false) -> MWDATDisplay.Button {
+        MWDATDisplay.Button(label: label, style: primary ? .primary : .secondary, onClick: { perform(action) })
+    }
+}
+
 enum HUDLayout {
-    static func yardage(_ snapshot: HUDSnapshot) -> FlexBox {
+    static func yardage(_ snapshot: HUDSnapshot, fallback: HUDFallback? = nil) -> FlexBox {
         if snapshot.sleeping {
             return FlexBox(direction: .column, spacing: 4) {
                 Text(" ", style: .meta, color: .secondary)
@@ -11,7 +19,7 @@ enum HUDLayout {
         if let hole = snapshot.scorePromptHole,
            let par = snapshot.scorePromptPar,
            let strokes = snapshot.scorePromptStrokes {
-            return scorePrompt(hole: hole, par: par, strokes: strokes)
+            return scorePrompt(hole: hole, par: par, strokes: strokes, fallback: fallback)
         }
         return FlexBox(direction: .column, spacing: 8) {
             FlexBox(direction: .row, spacing: 8, alignment: .center, crossAlignment: .center) {
@@ -31,8 +39,16 @@ enum HUDLayout {
                 Text("● REC POV", style: .meta, color: .secondary)
             } else if snapshot.gpsWarning {
                 Text("GPS weak", style: .meta, color: .secondary)
-            } else {
-                Text("↑↓ score · ←→ holes · tap to enter", style: .meta, color: .secondary)
+            } else if fallback == nil {
+                Text("↑↓ score · ←→ holes · double-tap to enter", style: .meta, color: .secondary)
+            }
+            if let fallback {
+                FlexBox(direction: .row, spacing: 8, wrap: true) {
+                    fallback.button("Prev hole", .holeStep(-1))
+                    fallback.button("Score", .scorePrompt, primary: true)
+                    fallback.button("Next hole", .holeStep(1))
+                    fallback.button("Voice", .voice)
+                }
             }
         }
     }
@@ -42,11 +58,24 @@ enum HUDLayout {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    static func scorePrompt(hole: Int, par: Int, strokes: Int) -> FlexBox {
+    static func scorePrompt(hole: Int, par: Int, strokes: Int, fallback: HUDFallback? = nil) -> FlexBox {
         FlexBox(direction: .column, spacing: 10) {
             Text("H\(hole) · Par \(par)", style: .meta, color: .secondary)
             Text("\(strokes)", style: .heading)
-            Text("↑↓ score · ←→ holes · tap to save", style: .meta, color: .secondary)
+            if let fallback {
+                FlexBox(direction: .row, spacing: 8, wrap: true) {
+                    fallback.button("−1", .scoreNudge(-1))
+                    fallback.button("+1", .scoreNudge(1))
+                    fallback.button("Save", .scoreConfirm, primary: true)
+                }
+                FlexBox(direction: .row, spacing: 8, wrap: true) {
+                    fallback.button("Prev hole", .holeStep(-1))
+                    fallback.button("Next hole", .holeStep(1))
+                    fallback.button("Voice", .voice)
+                }
+            } else {
+                Text("↑↓ score · ←→ holes · double-tap to save", style: .meta, color: .secondary)
+            }
         }
     }
 }

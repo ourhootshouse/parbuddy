@@ -36,6 +36,8 @@ enum GlassesInput: Equatable {
             self = .capture(press, source)
         case .drag(let action, _, _, let dx, let dy, let source, _):
             self = .drag(action, dx: dx, dy: dy, source)
+        @unknown default:
+            self = .back(event.source)
         }
     }
 
