@@ -476,7 +476,7 @@ final class DATGlassesBridge: GlassesBridging {
         await attachInputs(on: session, reason: restartInputs ? "session resumed" : "session started")
     }
 
-    private static let inputSources: Set<InputSource> = [.captouch, .neuralBand, .captureButton, .actionButton, .neuralBandDrag]
+    private static let inputSources: Set<MWDATInputs.InputSource> = [.captouch, .neuralBand, .captureButton, .actionButton, .neuralBandDrag]
 
     private func attachInputs(on session: DeviceSession, reason: String) async {
         guard inputs == nil else { return }
