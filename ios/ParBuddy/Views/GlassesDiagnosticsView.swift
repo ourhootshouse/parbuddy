@@ -25,6 +25,11 @@ struct GlassesDiagnosticsView: View {
     @ObservedObject private var diagnostics = PairingDiagnostics.shared
     @Environment(\.dismiss) private var dismiss
     @State private var copied = false
+    @ObservedObject private var uploader = DiagnosticsUploader.shared
+    @State private var sending = false
+    @State private var sendResultTitle = ""
+    @State private var sendResultMessage = ""
+    @State private var showSendResult = false
 
     var body: some View {
         NavigationStack {
@@ -39,8 +44,33 @@ struct GlassesDiagnosticsView: View {
                     ShareLink(item: diagnostics.report, subject: Text("ParBuddy Glasses Diagnostics")) {
                         Label("Share", systemImage: "square.and.arrow.up")
                     }
+                    Button {
+                        sending = true
+                        Task {
+                            let result = await uploader.sendNow()
+                            sending = false
+                            switch result {
+                            case .success(let id):
+                                sendResultTitle = "Sent to developer"
+                                sendResultMessage = "Report ID: \(id)
+Share this ID if you want to point out a specific report."
+                            case .failure(let error):
+                                sendResultTitle = "Couldn't send"
+                                sendResultMessage = "\(error.localizedDescription)
+Check your internet connection and try again, or use Share to send the report yourself."
+                            }
+                            showSendResult = true
+                        }
+                    } label: {
+                        if sending {
+                            HStack { ProgressView(); Text("Sending…") }
+                        } else {
+                            Label("Send to developer", systemImage: "paperplane")
+                        }
+                    }
+                    .disabled(sending)
                 } footer: {
-                    Text("The report hides the client token and redacts callback tokens.")
+                    Text("The report hides the client token and redacts callback tokens. “Send to developer” uploads this report so it can be reviewed later. It never includes your location or any photos, videos, or audio.")
                 }
 
                 if let failure = diagnostics.failure {
@@ -99,6 +129,11 @@ struct GlassesDiagnosticsView: View {
                     Button("Done") { dismiss() }
                 }
             }
+            .alert(sendResultTitle, isPresented: $showSendResult) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(sendResultMessage)
+            }
             .task {
                 diagnostics.refreshPhonePermissions()
                 NotificationCenter.default.post(name: .parbuddyRefreshGlassesDiagnostics, object: nil)
@@ -110,4 +145,27 @@ struct GlassesDiagnosticsView: View {
 
 extension Notification.Name {
     static let parbuddyRefreshGlassesDiagnostics = Notification.Name("parbuddyRefreshGlassesDiagnostics")
+}
+
+/// Settings toggle for automatic diagnostics uploads. On by default.
+struct DiagnosticsSharingToggle: View {
+    @AppStorage(DiagnosticsUploadPolicy.sharingKey) private var shareDiagnostics = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle(isOn: $shareDiagnostics) {
+                HStack(spacing: 12) {
+                    Image(systemName: "antenna.radiowaves.left.and.right")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(PBTheme.sage)
+                        .frame(width: 32, height: 32)
+                    Text("Share diagnostics with developer")
+                        .font(.system(size: 16, weight: .semibold))
+                }
+            }
+            Text("Automatically sends glasses connection logs (app version, iPhone model, iOS version, glasses status) when something goes wrong, so problems can be debugged later. Never includes your location or any media.")
+                .font(.footnote)
+                .foregroundStyle(PBTheme.mute)
+        }
+    }
 }

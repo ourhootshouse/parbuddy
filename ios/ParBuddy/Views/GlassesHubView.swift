@@ -42,7 +42,12 @@ struct GlassesHubView: View {
                 .padding(18)
             }
         }
-        .onAppear { session.refreshPreviewSnapshot() }
+        .onAppear {
+            session.refreshPreviewSnapshot()
+            DiagnosticsUploader.shared.start()
+            DiagnosticsUploader.shared.setGlassesTabVisible(true)
+        }
+        .onDisappear { DiagnosticsUploader.shared.setGlassesTabVisible(false) }
     }
 
     private var hardwareHero: some View {

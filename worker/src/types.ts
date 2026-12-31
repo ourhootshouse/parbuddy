@@ -50,6 +50,8 @@ export interface Env {
   APNS_KEY_ID?: string;
   APNS_TEAM_ID?: string;
   APNS_BUNDLE_ID?: string;
+  /** Admin bearer token for GET /v1/admin/diagnostics. */
+  DIAG_ADMIN_TOKEN?: string;
 }
 
 export interface UserProfile {

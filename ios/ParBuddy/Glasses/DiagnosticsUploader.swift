@@ -1,0 +1,304 @@
+import Combine
+import Foundation
+import UIKit
+
+/// Why a diagnostics report was uploaded.
+enum DiagnosticsUploadReason: String {
+    case connectionFailed = "connection_failed"
+    case inputAttachFailed = "input_attach_failed"
+    case sessionStateChanged = "session_state_changed"
+    case periodic = "periodic"
+    case manual = "manual"
+}
+
+struct DiagnosticsUploadPayload: Codable, Equatable {
+    struct Event: Codable, Equatable {
+        let at: String
+        let message: String
+    }
+
+    var installId: String
+    var reason: String
+    var appVersion: String
+    var appBuild: String
+    var deviceModel: String
+    var iosVersion: String
+    var glassesState: String
+    var sessionState: String
+    var inputAttachStatus: String
+    var registration: String
+    var glassesMode: String?
+    var lastFailure: String?
+    var devices: [String]
+    var permissions: [String: String]
+    var note: String?
+    var clientTime: String
+    var events: [Event]
+}
+
+/// Pure helpers, kept separate so they can be unit tested.
+enum DiagnosticsUploadPolicy {
+    static let sharingKey = "parbuddy.shareDiagnosticsWithDeveloper"
+    static let installIdKey = "parbuddy.diagnosticsInstallId"
+    static let periodicInterval: TimeInterval = 120
+    static let debounceInterval: TimeInterval = 6
+
+    /// Sharing is on unless the user turned it off.
+    static func sharingEnabled(defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: sharingKey) as? Bool ?? true
+    }
+
+    static func installId(defaults: UserDefaults = .standard) -> String {
+        if let existing = defaults.string(forKey: installIdKey), existing.count >= 8 { return existing }
+        let fresh = UUID().uuidString
+        defaults.set(fresh, forKey: installIdKey)
+        return fresh
+    }
+
+    /// Classifies a diagnostics log line into an automatic upload trigger, if any.
+    static func trigger(for message: String) -> DiagnosticsUploadReason? {
+        let lower = message.lowercased()
+        if lower.contains("input"), lower.contains("fail") || lower.contains("error") || lower.contains("unavailable") {
+            return .inputAttachFailed
+        }
+        if lower.hasPrefix("device session state:") { return .sessionStateChanged }
+        if lower.contains("session"), lower.contains("fail") || lower.contains("error") { return .connectionFailed }
+        if lower.contains("failed"),
+           lower.contains("connect") || lower.contains("registration") || lower.contains("pairing")
+            || lower.contains("meta ai") || lower.contains("callback") || lower.contains("sdk")
+            || lower.contains("display") || lower.contains("permission") {
+            return .connectionFailed
+        }
+        if lower.hasPrefix("connect skipped") { return .connectionFailed }
+        return nil
+    }
+
+    /// Removes coordinate-looking text so reports never carry a location.
+    static func scrubLocation(_ text: String) -> String {
+        var out = text
+        let patterns = [
+            #"\b(?i:lat|lon|lng|latitude|longitude)\s*[:=]\s*-?\d{1,3}\.\d+"#,
+            #"-?\d{1,2}\.\d{4,}\s*,\s*-?\d{1,3}\.\d{4,}"#,
+        ]
+        for pattern in patterns {
+            out = out.replacingOccurrences(of: pattern, with: "[location removed]", options: .regularExpression)
+        }
+        return out
+    }
+
+    static var deviceModel: String {
+        var system = utsname()
+        uname(&system)
+        let mirror = Mirror(reflecting: system.machine)
+        let id = mirror.children.reduce(into: "") { acc, element in
+            guard let value = element.value as? Int8, value != 0 else { return }
+            acc.append(Character(UnicodeScalar(UInt8(value))))
+        }
+        return id.isEmpty ? UIDevice.current.model : id
+    }
+}
+
+@MainActor
+final class DiagnosticsUploader: ObservableObject {
+    static let shared = DiagnosticsUploader()
+
+    @Published private(set) var lastReportId: String?
+    @Published private(set) var lastUploadDate: Date?
+    @Published private(set) var lastError: String?
+    @Published private(set) var isUploading = false
+
+    private let diagnostics: PairingDiagnostics
+    private let defaults: UserDefaults
+    private let baseURL: URL
+    private let session: URLSession
+
+    private var glassesTabVisible = false
+    private var roundActiveWithGlasses = false
+    private var lastUploadedEntryID: UUID?
+    private var lastUploadedEntryCount = 0
+    private var pendingReason: DiagnosticsUploadReason?
+    private var debounceTask: Task<Void, Never>?
+    private var periodicTask: Task<Void, Never>?
+    private var cancellables: Set<AnyCancellable> = []
+    private var started = false
+
+    init(
+        diagnostics: PairingDiagnostics? = nil,
+        defaults: UserDefaults = .standard,
+        baseURL: URL = CourseAPI.defaultBaseURL,
+        session: URLSession = .shared
+    ) {
+        self.diagnostics = diagnostics ?? PairingDiagnostics.shared
+        self.defaults = defaults
+        self.baseURL = baseURL
+        self.session = session
+    }
+
+    /// Starts observing the diagnostics log. Safe to call more than once.
+    func start() {
+        guard !started else { return }
+        started = true
+        diagnostics.$entries
+            .dropFirst()
+            .sink { [weak self] entries in
+                guard let self, let last = entries.last else { return }
+                guard let reason = DiagnosticsUploadPolicy.trigger(for: last.message) else { return }
+                self.scheduleAutomaticUpload(reason: reason)
+            }
+            .store(in: &cancellables)
+    }
+
+    func setGlassesTabVisible(_ visible: Bool) {
+        glassesTabVisible = visible
+        updatePeriodicLoop()
+    }
+
+    func setRoundActive(glassesModeOn: Bool) {
+        roundActiveWithGlasses = glassesModeOn
+        updatePeriodicLoop()
+    }
+
+    private var periodicEligible: Bool { glassesTabVisible || roundActiveWithGlasses }
+
+    private func updatePeriodicLoop() {
+        if periodicEligible {
+            guard periodicTask == nil else { return }
+            periodicTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: UInt64(DiagnosticsUploadPolicy.periodicInterval * 1_000_000_000))
+                    guard !Task.isCancelled, let self else { return }
+                    await self.periodicTick()
+                }
+            }
+        } else {
+            periodicTask?.cancel()
+            periodicTask = nil
+        }
+    }
+
+    func periodicTick() async {
+        guard periodicEligible, hasNewEvents else { return }
+        _ = await upload(reason: .periodic, note: nil)
+    }
+
+    var hasNewEvents: Bool {
+        let entries = diagnostics.entries
+        guard let last = entries.last else { return false }
+        if let lastUploadedEntryID, last.id == lastUploadedEntryID, entries.count == lastUploadedEntryCount { return false }
+        if lastUploadedEntryID == nil { return true }
+        return true
+    }
+
+    private func scheduleAutomaticUpload(reason: DiagnosticsUploadReason) {
+        guard DiagnosticsUploadPolicy.sharingEnabled(defaults: defaults) else { return }
+        // Keep the most specific reason if several arrive during the debounce window.
+        if pendingReason == nil || reason == .connectionFailed || reason == .inputAttachFailed {
+            pendingReason = reason
+        }
+        debounceTask?.cancel()
+        debounceTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(DiagnosticsUploadPolicy.debounceInterval * 1_000_000_000))
+            guard !Task.isCancelled, let self, let reason = self.pendingReason else { return }
+            self.pendingReason = nil
+            _ = await self.upload(reason: reason, note: nil)
+        }
+    }
+
+    /// Manual "Send to developer". Works even when automatic sharing is off, because the user asked for it.
+    @discardableResult
+    func sendNow(note: String? = nil) async -> Result<String, Error> {
+        await upload(reason: .manual, note: note, force: true)
+    }
+
+    @discardableResult
+    private func upload(reason: DiagnosticsUploadReason, note: String?, force: Bool = false) async -> Result<String, Error> {
+        if !force && !DiagnosticsUploadPolicy.sharingEnabled(defaults: defaults) {
+            return .failure(DiagnosticsUploadError.sharingDisabled)
+        }
+        if isUploading && !force {
+            // Try again shortly so a burst still ends with the latest log.
+            scheduleAutomaticUpload(reason: reason)
+            return .failure(DiagnosticsUploadError.busy)
+        }
+        isUploading = true
+        defer { isUploading = false }
+
+        let backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "ParBuddyDiagnosticsUpload")
+        defer {
+            if backgroundTask != .invalid { UIApplication.shared.endBackgroundTask(backgroundTask) }
+        }
+
+        let entriesSnapshot = diagnostics.entries
+        let payload = makePayload(reason: reason, note: note, entries: entriesSnapshot)
+        do {
+            var request = URLRequest(url: baseURL.appendingPathComponent("v1/diagnostics"))
+            request.httpMethod = "POST"
+            request.timeoutInterval = 20
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            if let token = KeychainTokenStore.load() {
+                request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            }
+            let encoder = JSONEncoder()
+            request.httpBody = try encoder.encode(payload)
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else { throw DiagnosticsUploadError.badResponse }
+            guard (200..<300).contains(http.statusCode) else { throw DiagnosticsUploadError.http(http.statusCode) }
+            struct Reply: Decodable { let reportId: String }
+            let reply = try JSONDecoder().decode(Reply.self, from: data)
+            lastReportId = reply.reportId
+            lastUploadDate = Date()
+            lastError = nil
+            lastUploadedEntryID = entriesSnapshot.last?.id
+            lastUploadedEntryCount = entriesSnapshot.count
+            return .success(reply.reportId)
+        } catch {
+            lastError = error.localizedDescription
+            return .failure(error)
+        }
+    }
+
+    func makePayload(reason: DiagnosticsUploadReason, note: String?, entries: [PairingLogEntry]? = nil) -> DiagnosticsUploadPayload {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let list = entries ?? diagnostics.entries
+        let inputLines = list.reversed().filter { $0.message.lowercased().contains("input") }
+        let inputStatus = inputLines.first.map { $0.message } ?? "No input events recorded"
+        let scrub = DiagnosticsUploadPolicy.scrubLocation
+        return DiagnosticsUploadPayload(
+            installId: DiagnosticsUploadPolicy.installId(defaults: defaults),
+            reason: reason.rawValue,
+            appVersion: info["CFBundleShortVersionString"] as? String ?? "?",
+            appBuild: info["CFBundleVersion"] as? String ?? "?",
+            deviceModel: DiagnosticsUploadPolicy.deviceModel,
+            iosVersion: UIDevice.current.systemVersion,
+            glassesState: "\(diagnostics.connection); registration=\(diagnostics.registration)",
+            sessionState: diagnostics.sessionState,
+            inputAttachStatus: String(scrub(PairingDiagnosticsFormat.sanitize(inputStatus)).prefix(280)),
+            registration: diagnostics.registration,
+            glassesMode: defaults.string(forKey: "parbuddy.glassesHUDMode"),
+            lastFailure: diagnostics.failure.map { scrub($0.details) },
+            devices: diagnostics.devices.map { scrub($0) },
+            permissions: diagnostics.permissions.mapValues { scrub($0) },
+            note: note.map { scrub($0) },
+            clientTime: PairingDiagnosticsFormat.timestamp(Date()),
+            events: list.suffix(200).map {
+                DiagnosticsUploadPayload.Event(at: PairingDiagnosticsFormat.timestamp($0.date), message: scrub($0.message))
+            }
+        )
+    }
+}
+
+enum DiagnosticsUploadError: LocalizedError {
+    case sharingDisabled
+    case busy
+    case badResponse
+    case http(Int)
+
+    var errorDescription: String? {
+        switch self {
+        case .sharingDisabled: return "Diagnostics sharing is turned off."
+        case .busy: return "An upload is already in progress."
+        case .badResponse: return "Unexpected server response."
+        case .http(let code): return "Server returned \(code)."
+        }
+    }
+}

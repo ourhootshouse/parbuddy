@@ -27,6 +27,9 @@ struct AppSettingsButton: View {
                             GlassesDiagnosticsLink()
                                 .padding(16)
                                 .pbCard()
+                            DiagnosticsSharingToggle()
+                                .padding(16)
+                                .pbCard()
                         }
                         .padding(18)
                     }

@@ -6,6 +6,7 @@ import { clientKey, rateLimit } from "./rateLimit";
 import { handleSocialRoute, type SocialDeps } from "./social";
 import { handleConditionsRoute } from "./conditions";
 import { handleGroupRoute } from "./group";
+import { handleDiagnosticsRoute } from "./diagnostics";
 import type { CourseDetail, CourseSummary, Env } from "./types";
 import { looksLikeGpsBreadcrumb, parseOptionalCoord, sanitizeCourseId, sanitizeQuery } from "./validate";
 
@@ -199,6 +200,9 @@ export async function handleRequest(
   if (!limited.ok) {
     return json({ error: "rate_limited" }, 429, { "retry-after": String(limited.retryAfterSec) });
   }
+
+  const diagnosticsResponse = await handleDiagnosticsRoute(request, env);
+  if (diagnosticsResponse) return diagnosticsResponse;
 
   const groupResponse = await handleGroupRoute(request, env, ctx, { apnsFetch: socialDeps?.apnsFetch });
   if (groupResponse) return groupResponse;
