@@ -12,6 +12,8 @@ enum GlassesInputAction: Equatable {
     case holeStep(Int)
     /// On-display Refresh button: redraw the HUD without changing the round.
     case wake
+    /// On-display fallback button to upload logs immediately.
+    case sendLogs
     case none
 }
 

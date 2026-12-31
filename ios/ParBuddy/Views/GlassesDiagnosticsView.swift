@@ -71,6 +71,11 @@ struct GlassesDiagnosticsView: View {
                     Text("The report hides the client token and redacts callback tokens. “Send to developer” uploads this report so it can be reviewed later. It never includes your location or any photos, videos, or audio.")
                 }
 
+                Section("Status checklist") {
+                    GlassesStatusChecklistView()
+                        .padding(.vertical, 4)
+                }
+
                 if let failure = diagnostics.failure {
                     Section("Last pairing failure") {
                         Text(failure.message).foregroundStyle(PBTheme.coral)

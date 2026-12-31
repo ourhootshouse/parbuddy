@@ -7,10 +7,13 @@ enum DiagnosticsUploadReason: String {
     case connectionFailed = "connection_failed"
     case inputAttachFailed = "input_attach_failed"
     case sessionStateChanged = "session_state_changed"
+    case streaming = "streaming"
     case periodic = "periodic"
     case manual = "manual"
     case displayProblem = "display_problem"
     case background = "background"
+    case crashPreviousLaunch = "crash_previous_launch"
+    case error = "error"
 }
 
 struct DiagnosticsUploadPayload: Codable, Equatable {
@@ -33,6 +36,8 @@ struct DiagnosticsUploadPayload: Codable, Equatable {
     var lastFailure: String?
     var devices: [String]
     var permissions: [String: String]
+    var checklist: [GlassesStatusItem]?
+    var crashReport: String?
     var note: String?
     var clientTime: String
     var events: [Event]
@@ -42,10 +47,13 @@ struct DiagnosticsUploadPayload: Codable, Equatable {
 enum DiagnosticsUploadPolicy {
     static let sharingKey = "parbuddy.shareDiagnosticsWithDeveloper"
     static let installIdKey = "parbuddy.diagnosticsInstallId"
+    /// Near-live streaming cadence during an active glasses round (only uploads if new events arrived).
+    static let streamingInterval: TimeInterval = 15
+    /// Slower heartbeat cadence when only viewing the Glasses tab without an active round.
     static let periodicInterval: TimeInterval = 120
-    static let debounceInterval: TimeInterval = 6
-    /// Display problems upload quickly so a blank HUD is captured while it is happening.
-    static let urgentDebounceInterval: TimeInterval = 1.5
+    static let debounceInterval: TimeInterval = 3
+    /// Urgent debounce for display stops, permission denials, and errors.
+    static let urgentDebounceInterval: TimeInterval = 1.0
 
     /// Sharing is on unless the user turned it off.
     static func sharingEnabled(defaults: UserDefaults = .standard) -> Bool {
@@ -69,7 +77,7 @@ enum DiagnosticsUploadPolicy {
             return .displayProblem
         }
         if lower.hasPrefix("glasses inputs retry limit reached") { return .inputAttachFailed }
-        if lower.contains("input"), lower.contains("fail") || lower.contains("error") || lower.contains("unavailable") || lower.contains("returned nil") {
+        if lower.contains("input"), lower.contains("fail") || lower.contains("error") || lower.contains("unavailable") || lower.contains("returned nil") || lower.contains("denied") {
             return .inputAttachFailed
         }
         if lower.hasPrefix("device session state:") { return .sessionStateChanged }
@@ -81,6 +89,9 @@ enum DiagnosticsUploadPolicy {
             return .connectionFailed
         }
         if lower.hasPrefix("connect skipped") { return .connectionFailed }
+        if lower.hasPrefix("network error:") || lower.hasPrefix("audio session error:") || lower.hasPrefix("voice error:") || lower.contains("permission denied") {
+            return .error
+        }
         return nil
     }
 
@@ -92,7 +103,10 @@ enum DiagnosticsUploadPolicy {
             #"-?\d{1,2}\.\d{4,}\s*,\s*-?\d{1,3}\.\d{4,}"#,
         ]
         for pattern in patterns {
-            out = out.replacingOccurrences(of: pattern, with: "[location removed]", options: .regularExpression)
+            if let regex = try? NSRegularExpression(pattern: pattern) {
+                let range = NSRange(out.startIndex..., in: out)
+                out = regex.stringByReplacingMatches(in: out, range: range, withTemplate: "[redacted]")
+            }
         }
         return out
     }
@@ -109,6 +123,64 @@ enum DiagnosticsUploadPolicy {
     }
 }
 
+/// Persists failed diagnostics uploads when the phone is offline so they are retried later.
+final class DiagnosticsOfflineQueue {
+    private let fileURL: URL
+    private let maxItems = 20
+
+    init(fileURL: URL? = nil) {
+        if let fileURL {
+            self.fileURL = fileURL
+        } else {
+            let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? FileManager.default.temporaryDirectory
+            let folder = dir.appendingPathComponent("ParBuddyDiagnostics", isDirectory: true)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            self.fileURL = folder.appendingPathComponent("offline-queue.json")
+        }
+    }
+
+    func load() -> [DiagnosticsUploadPayload] {
+        guard let data = try? Data(contentsOf: fileURL),
+              let items = try? JSONDecoder().decode([DiagnosticsUploadPayload].self, from: data) else {
+            return []
+        }
+        return items
+    }
+
+    func enqueue(_ payload: DiagnosticsUploadPayload) {
+        var items = load()
+        items.append(payload)
+        if items.count > maxItems {
+            items.removeFirst(items.count - maxItems)
+        }
+        save(items)
+    }
+
+    func replace(with items: [DiagnosticsUploadPayload]) {
+        if items.isEmpty {
+            try? FileManager.default.removeItem(at: fileURL)
+        } else {
+            save(items)
+        }
+    }
+
+    private func save(_ items: [DiagnosticsUploadPayload]) {
+        if let data = try? JSONEncoder().encode(items) {
+            try? data.write(to: fileURL, options: .atomic)
+        }
+    }
+}
+
+/// Uploads ParBuddy diagnostics reports to the Worker.
+///
+/// iOS background execution notes:
+/// - Every upload wraps its network call in UIApplication.beginBackgroundTask, which grants ~30s
+///   after the user backgrounds ParBuddy to finish flushing the latest report.
+/// - During an active glasses round, ParBuddy holds bluetooth-central and audio background modes
+///   (for the glasses connection and Speak/Listen), so the 15s near-live streaming loop continues
+///   while the glasses session is active. If iOS suspends an idle app, queued reports flush on the
+///   next foreground or reconnect.
 @MainActor
 final class DiagnosticsUploader: ObservableObject {
     static let shared = DiagnosticsUploader()
@@ -117,11 +189,13 @@ final class DiagnosticsUploader: ObservableObject {
     @Published private(set) var lastUploadDate: Date?
     @Published private(set) var lastError: String?
     @Published private(set) var isUploading = false
+    @Published private(set) var queuedCount = 0
 
     private let diagnostics: PairingDiagnostics
     private let defaults: UserDefaults
     private let baseURL: URL
     private let session: URLSession
+    private let offlineQueue: DiagnosticsOfflineQueue
 
     private var glassesTabVisible = false
     private var roundActiveWithGlasses = false
@@ -138,12 +212,15 @@ final class DiagnosticsUploader: ObservableObject {
         diagnostics: PairingDiagnostics? = nil,
         defaults: UserDefaults = .standard,
         baseURL: URL = CourseAPI.defaultBaseURL,
-        session: URLSession = .shared
+        session: URLSession = .shared,
+        offlineQueue: DiagnosticsOfflineQueue = DiagnosticsOfflineQueue()
     ) {
         self.diagnostics = diagnostics ?? PairingDiagnostics.shared
         self.defaults = defaults
         self.baseURL = baseURL
         self.session = session
+        self.offlineQueue = offlineQueue
+        self.queuedCount = offlineQueue.load().count
     }
 
     /// Starts observing the diagnostics log. Safe to call more than once.
@@ -164,17 +241,23 @@ final class DiagnosticsUploader: ObservableObject {
                 Task { @MainActor in await self?.appDidEnterBackground() }
             },
             center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.updatePeriodicLoop() }
+                Task { @MainActor in
+                    self?.updatePeriodicLoop()
+                    await self?.flushOfflineQueue()
+                }
             },
         ]
+        Task { [weak self] in
+            await self?.flushOfflineQueue()
+        }
     }
 
-    /// Uploads the latest log when the app goes to the background during a glasses round,
+    /// Uploads the latest log immediately when the app goes to the background during a glasses round,
     /// so a tester switching apps still leaves a report behind.
     func appDidEnterBackground() async {
         guard periodicEligible, DiagnosticsUploadPolicy.sharingEnabled(defaults: defaults) else { return }
         diagnostics.log("ParBuddy moved to the background")
-        _ = await upload(reason: .background, note: nil)
+        _ = await upload(reason: .background, note: nil, crashReport: nil)
     }
 
     func setGlassesTabVisible(_ visible: Bool) {
@@ -187,114 +270,175 @@ final class DiagnosticsUploader: ObservableObject {
         roundActiveWithGlasses = glassesModeOn
         updatePeriodicLoop()
         if started, DiagnosticsUploadPolicy.sharingEnabled(defaults: defaults) {
-            Task { [weak self] in _ = await self?.upload(reason: .periodic, note: "glasses round started") }
+            Task { [weak self] in _ = await self?.upload(reason: .streaming, note: "glasses round started", crashReport: nil) }
         }
     }
 
     private var periodicEligible: Bool { glassesTabVisible || roundActiveWithGlasses }
 
     private func updatePeriodicLoop() {
-        if periodicEligible {
-            guard periodicTask == nil else { return }
-            periodicTask = Task { [weak self] in
-                while !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: UInt64(DiagnosticsUploadPolicy.periodicInterval * 1_000_000_000))
-                    guard !Task.isCancelled, let self else { return }
-                    await self.periodicTick()
-                }
+        periodicTask?.cancel()
+        periodicTask = nil
+        guard periodicEligible else { return }
+        let interval = roundActiveWithGlasses ? DiagnosticsUploadPolicy.streamingInterval : DiagnosticsUploadPolicy.periodicInterval
+        periodicTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+                guard !Task.isCancelled, let self else { return }
+                await self.periodicTick()
             }
-        } else {
-            periodicTask?.cancel()
-            periodicTask = nil
         }
     }
 
     func periodicTick() async {
         guard periodicEligible else { return }
-        // Upload every tick during an active glasses round, even with no new events, so a
-        // quiet or blank-HUD stretch still leaves a report showing the glasses state.
-        let fresh = hasNewEvents
-        _ = await upload(reason: .periodic, note: fresh ? nil : "heartbeat: no new glasses events")
+        await flushOfflineQueue()
+        if roundActiveWithGlasses {
+            // Near-live streaming: upload every 15s, batched, ONLY if there are new events.
+            guard hasNewEvents else { return }
+            _ = await upload(reason: .streaming, note: nil, crashReport: nil)
+        } else {
+            guard hasNewEvents else { return }
+            _ = await upload(reason: .periodic, note: nil, crashReport: nil)
+        }
     }
 
     var hasNewEvents: Bool {
         let entries = diagnostics.entries
         guard let last = entries.last else { return false }
         if let lastUploadedEntryID, last.id == lastUploadedEntryID, entries.count == lastUploadedEntryCount { return false }
-        if lastUploadedEntryID == nil { return true }
         return true
     }
 
     private func scheduleAutomaticUpload(reason: DiagnosticsUploadReason) {
         guard DiagnosticsUploadPolicy.sharingEnabled(defaults: defaults) else { return }
-        // Keep the most specific reason if several arrive during the debounce window.
-        if pendingReason == nil || reason == .connectionFailed || reason == .inputAttachFailed || reason == .displayProblem {
+        if pendingReason == nil || reason == .connectionFailed || reason == .inputAttachFailed || reason == .displayProblem || reason == .error {
             pendingReason = reason
         }
         debounceTask?.cancel()
-        let wait = reason == .displayProblem ? DiagnosticsUploadPolicy.urgentDebounceInterval : DiagnosticsUploadPolicy.debounceInterval
+        let urgent = reason == .displayProblem || reason == .inputAttachFailed || reason == .connectionFailed || reason == .sessionStateChanged || reason == .error
+        let wait = urgent ? DiagnosticsUploadPolicy.urgentDebounceInterval : DiagnosticsUploadPolicy.debounceInterval
         debounceTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
             guard !Task.isCancelled, let self, let reason = self.pendingReason else { return }
             self.pendingReason = nil
             self.debounceTask = nil
-            _ = await self.upload(reason: reason, note: nil)
+            _ = await self.upload(reason: reason, note: nil, crashReport: nil)
         }
     }
 
-    /// Manual "Send to developer". Works even when automatic sharing is off, because the user asked for it.
+    /// Manual "Send logs now" / "Send to developer". Works even when automatic sharing is off.
     @discardableResult
     func sendNow(note: String? = nil) async -> Result<String, Error> {
-        await upload(reason: .manual, note: note, force: true)
+        await upload(reason: .manual, note: note, crashReport: nil, force: true)
+    }
+
+    /// Uploads a crash breadcrumb or MetricKit diagnostic captured from the previous launch.
+    @discardableResult
+    func uploadCrashReport(_ summary: String) async -> Result<String, Error> {
+        await upload(reason: .crashPreviousLaunch, note: "previous launch crash report", crashReport: summary, force: false)
+    }
+
+    /// Retries any reports that were queued while offline.
+    func flushOfflineQueue() async {
+        let queued = offlineQueue.load()
+        guard !queued.isEmpty else {
+            queuedCount = 0
+            return
+        }
+        var remaining: [DiagnosticsUploadPayload] = []
+        var stopped = false
+        for payload in queued {
+            if stopped {
+                remaining.append(payload)
+                continue
+            }
+            do {
+                _ = try await postPayload(payload)
+            } catch {
+                remaining.append(payload)
+                stopped = true
+            }
+        }
+        offlineQueue.replace(with: remaining)
+        queuedCount = remaining.count
     }
 
     @discardableResult
-    private func upload(reason: DiagnosticsUploadReason, note: String?, force: Bool = false) async -> Result<String, Error> {
+    private func upload(
+        reason: DiagnosticsUploadReason,
+        note: String?,
+        crashReport: String?,
+        force: Bool = false
+    ) async -> Result<String, Error> {
         if !force && !DiagnosticsUploadPolicy.sharingEnabled(defaults: defaults) {
             return .failure(DiagnosticsUploadError.sharingDisabled)
         }
         if isUploading && !force {
-            // Try again shortly so a burst still ends with the latest log.
             scheduleAutomaticUpload(reason: reason)
             return .failure(DiagnosticsUploadError.busy)
         }
         isUploading = true
         defer { isUploading = false }
 
-        let backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "ParBuddyDiagnosticsUpload")
+        var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "ParBuddyDiagnosticsUpload") {
+            if backgroundTask != .invalid {
+                UIApplication.shared.endBackgroundTask(backgroundTask)
+                backgroundTask = .invalid
+            }
+        }
         defer {
-            if backgroundTask != .invalid { UIApplication.shared.endBackgroundTask(backgroundTask) }
+            if backgroundTask != .invalid {
+                UIApplication.shared.endBackgroundTask(backgroundTask)
+                backgroundTask = .invalid
+            }
         }
 
         let entriesSnapshot = diagnostics.entries
-        let payload = makePayload(reason: reason, note: note, entries: entriesSnapshot)
+        let payload = makePayload(reason: reason, note: note, entries: entriesSnapshot, crashReport: crashReport)
         do {
-            var request = URLRequest(url: baseURL.appendingPathComponent("v1/diagnostics"))
-            request.httpMethod = "POST"
-            request.timeoutInterval = 20
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            if let token = KeychainTokenStore.load() {
-                request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            }
-            request.httpBody = try Self.encodeBounded(payload)
-            let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse else { throw DiagnosticsUploadError.badResponse }
-            guard (200..<300).contains(http.statusCode) else { throw DiagnosticsUploadError.http(http.statusCode) }
-            struct Reply: Decodable { let reportId: String }
-            let reply = try JSONDecoder().decode(Reply.self, from: data)
-            lastReportId = reply.reportId
+            let reportId = try await postPayload(payload)
+            lastReportId = reportId
             lastUploadDate = Date()
             lastError = nil
             lastUploadedEntryID = entriesSnapshot.last?.id
             lastUploadedEntryCount = entriesSnapshot.count
-            return .success(reply.reportId)
+            if queuedCount > 0 {
+                await flushOfflineQueue()
+            }
+            return .success(reportId)
         } catch {
             lastError = error.localizedDescription
+            offlineQueue.enqueue(payload)
+            queuedCount = offlineQueue.load().count
             return .failure(error)
         }
     }
 
-    func makePayload(reason: DiagnosticsUploadReason, note: String?, entries: [PairingLogEntry]? = nil) -> DiagnosticsUploadPayload {
+    private func postPayload(_ payload: DiagnosticsUploadPayload) async throws -> String {
+        var request = URLRequest(url: baseURL.appendingPathComponent("v1/diagnostics"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let token = KeychainTokenStore.load() {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        request.httpBody = try Self.encodeBounded(payload)
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw DiagnosticsUploadError.badResponse }
+        guard (200..<300).contains(http.statusCode) else { throw DiagnosticsUploadError.http(http.statusCode) }
+        struct Reply: Decodable { let reportId: String }
+        let reply = try JSONDecoder().decode(Reply.self, from: data)
+        return reply.reportId
+    }
+
+    func makePayload(
+        reason: DiagnosticsUploadReason,
+        note: String?,
+        entries: [PairingLogEntry]? = nil,
+        crashReport: String? = nil
+    ) -> DiagnosticsUploadPayload {
         let info = Bundle.main.infoDictionary ?? [:]
         let list = entries ?? diagnostics.entries
         var inputStatus = diagnostics.inputsStatus
@@ -302,6 +446,7 @@ final class DiagnosticsUploader: ObservableObject {
             inputStatus += "; last error: " + diagnostics.lastInputsFailure
         }
         let scrub = DiagnosticsUploadPolicy.scrubLocation
+        let checklist = GlassesStatusEvaluator.evaluate(diagnostics: diagnostics)
         return DiagnosticsUploadPayload(
             installId: DiagnosticsUploadPolicy.installId(defaults: defaults),
             reason: reason.rawValue,
@@ -317,6 +462,8 @@ final class DiagnosticsUploader: ObservableObject {
             lastFailure: diagnostics.failure.map { scrub($0.details) },
             devices: diagnostics.devices.map { scrub($0) },
             permissions: diagnostics.permissions.mapValues { scrub($0) },
+            checklist: checklist,
+            crashReport: crashReport.map { String(scrub($0).prefix(3800)) },
             note: note.map { scrub($0) },
             clientTime: PairingDiagnosticsFormat.timestamp(Date()),
             events: list.suffix(200).map {
@@ -335,6 +482,7 @@ extension DiagnosticsUploader {
         }
         payload.lastFailure = payload.lastFailure.map { String($0.prefix(1000)) }
         payload.note = payload.note.map { String($0.prefix(2000)) }
+        payload.crashReport = payload.crashReport.map { String($0.prefix(3800)) }
         let encoder = JSONEncoder()
         var data = try encoder.encode(payload)
         while data.count > 60 * 1024 && !payload.events.isEmpty {

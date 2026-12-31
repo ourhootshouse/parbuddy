@@ -78,7 +78,16 @@ struct RootView: View {
                     IntroView(state: intro)
                 }
         }
+        .shakeToSendLogs()
         .onAppear {
+            let args = ProcessInfo.processInfo.arguments
+            if args.contains("-UITestSimulatedGlasses") {
+                session.setGlassesMode(.simulated)
+            }
+            if args.contains("-UITestSkipIntro") {
+                intro.dismiss()
+            }
+            CrashBreadcrumbReporter.shared.installAndCheckPreviousCrash()
             DiagnosticsUploader.shared.start()
             DiagnosticsUploader.shared.setRoundActive(glassesModeOn: session.round != nil && session.glassesMode != .off)
         }
@@ -92,7 +101,12 @@ struct RootView: View {
             // Give the root view time to appear before presenting the first-launch sheet.
             try? await Task.sleep(nanoseconds: 350_000_000)
             if !Task.isCancelled && !session.showPairingConfirmation {
-                intro.presentIfNeeded()
+                let args = ProcessInfo.processInfo.arguments
+                if args.contains("-UITestShowIntro") {
+                    intro.reopen()
+                } else if !args.contains("-UITestSkipIntro") {
+                    intro.presentIfNeeded()
+                }
             }
         }
     }

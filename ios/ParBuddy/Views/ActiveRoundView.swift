@@ -13,6 +13,9 @@ struct ActiveRoundView: View {
     @State private var recenterToken = 0
     @State private var hudOffset: CGSize = .zero
     @State private var showGroup = false
+    @State private var sendLogsAlertTitle = ""
+    @State private var sendLogsAlertMessage = ""
+    @State private var showSendLogsAlert = false
     @ObservedObject private var groupPlay = GroupPlayController.shared
 
     var body: some View {
@@ -108,6 +111,11 @@ struct ActiveRoundView: View {
         }
         .onAppear { session.applyIdleTimer() }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        .alert(sendLogsAlertTitle, isPresented: $showSendLogsAlert) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(sendLogsAlertMessage)
+        }
         .alert("Round", isPresented: Binding(
             get: { session.lastError != nil },
             set: { if !$0 { session.lastError = nil } }
@@ -137,6 +145,20 @@ struct ActiveRoundView: View {
                 Button("My Bag") { showBag = true }
                 if groupPlay.activeGroup != nil {
                     Button("Group & Games") { showGroup = true }
+                }
+                Button("Send logs now") {
+                    Task {
+                        let result = await DiagnosticsUploader.shared.sendNow(note: "round overflow menu")
+                        switch result {
+                        case .success(let id):
+                            sendLogsAlertTitle = "Logs sent"
+                            sendLogsAlertMessage = "Report ID: \(id)"
+                        case .failure(let error):
+                            sendLogsAlertTitle = "Logs queued"
+                            sendLogsAlertMessage = error.localizedDescription
+                        }
+                        showSendLogsAlert = true
+                    }
                 }
                 Button("End Round", role: .destructive) { showEndConfirm = true }
             } label: {

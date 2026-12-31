@@ -44,6 +44,9 @@ struct CourseAPI {
                 return (try? JSONDecoder().decode(SearchResponse.self, from: data))?.courses ?? []
             }
         } catch {
+            Task { @MainActor in
+                PairingDiagnostics.shared.log("Network error: GET /v1/courses failed: \(error.localizedDescription)")
+            }
             return []
         }
         return []
@@ -70,6 +73,10 @@ struct CourseAPI {
         let url = baseURL.appendingPathComponent("v1/courses/\(id)")
         let (data, response) = try await URLSession.shared.data(from: url)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            let code = (response as? HTTPURLResponse)?.statusCode ?? -1
+            Task { @MainActor in
+                PairingDiagnostics.shared.log("Network error: GET /v1/courses/\(id) returned HTTP \(code)")
+            }
             throw CourseAPIError.badResponse
         }
         return try JSONDecoder().decode(CourseResponse.self, from: data).course.normalizedTees()

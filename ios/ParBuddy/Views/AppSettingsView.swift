@@ -24,6 +24,7 @@ struct AppSettingsButton: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
                             AppDataSettingsCard(session: session)
+                            SendLogsNowButton(source: "settings")
                             GlassesDiagnosticsLink()
                                 .padding(16)
                                 .pbCard()

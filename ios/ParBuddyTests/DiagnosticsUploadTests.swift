@@ -62,4 +62,45 @@ final class DiagnosticsUploadTests: XCTestCase {
     func testDeviceModelIsPopulated() {
         XCTAssertFalse(DiagnosticsUploadPolicy.deviceModel.isEmpty)
     }
+
+    func testStreamingIntervalAndNewErrorTriggers() {
+        XCTAssertEqual(DiagnosticsUploadPolicy.streamingInterval, 15)
+        XCTAssertEqual(DiagnosticsUploadPolicy.trigger(for: "Network error: GET /v1/courses failed: offline"), .error)
+        XCTAssertEqual(DiagnosticsUploadPolicy.trigger(for: "Audio session error: Speak setup failed"), .error)
+        XCTAssertEqual(DiagnosticsUploadPolicy.trigger(for: "Voice error: recognition stopped"), .error)
+    }
+
+    func testOfflineQueuePersistsAndFlushes() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("diag-queue-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let queueURL = dir.appendingPathComponent("queue.json")
+        let queue = DiagnosticsOfflineQueue(fileURL: queueURL)
+        let defaults = freshDefaults()
+        let diagnostics = PairingDiagnostics(defaults: defaults)
+        let uploader = DiagnosticsUploader(diagnostics: diagnostics, defaults: defaults, offlineQueue: queue)
+        let payload = uploader.makePayload(reason: .manual, note: "offline test", crashReport: "Test crash breadcrumb")
+        XCTAssertEqual(payload.crashReport, "Test crash breadcrumb")
+        XCTAssertEqual(payload.checklist?.count, 7)
+
+        queue.enqueue(payload)
+        XCTAssertEqual(queue.load().count, 1)
+        queue.replace(with: [])
+        XCTAssertTrue(queue.load().isEmpty)
+        try? FileManager.default.removeItem(at: dir)
+    }
+
+    func testGlassesStatusChecklistEvaluatesAllSevenItems() {
+        let defaults = freshDefaults()
+        let diagnostics = PairingDiagnostics(defaults: defaults)
+        let items = GlassesStatusEvaluator.evaluate(
+            diagnostics: diagnostics,
+            glassesMode: .simulated,
+            glassesConnected: true,
+            supportsDisplay: true
+        )
+        XCTAssertEqual(items.count, 7)
+        XCTAssertEqual(items.map(\.id), ["meta_ai", "connected", "session", "display", "inputs", "mic_speech", "location"])
+        // In simulated mode, the first 5 glasses items should be green.
+        XCTAssertTrue(items.prefix(5).allSatisfy(\.ok))
+    }
 }

@@ -149,6 +149,8 @@ final class YardageSpeaker: NSObject, ObservableObject, AVSpeechSynthesizerDeleg
         do {
             if audioUsedElsewhere?() == true && session.category == .playAndRecord {
                 try session.setActive(true)
+            let outputs = session.currentRoute.outputs.map { "\($0.portType.rawValue):\($0.portName)" }.joined(separator: ",")
+            PairingDiagnostics.shared.log("Audio session (Speak): category=\(session.category.rawValue) mode=\(session.mode.rawValue) outputs=\(outputs)")
             } else {
                 if session.category != .playback || session.mode != .spokenAudio || session.categoryOptions != [.duckOthers] {
                     try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
@@ -156,6 +158,7 @@ final class YardageSpeaker: NSObject, ObservableObject, AVSpeechSynthesizerDeleg
                 try session.setActive(true)
             }
         } catch {
+            PairingDiagnostics.shared.log("Audio session error: Speak setup failed: \(error.localizedDescription)")
             do {
                 try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothA2DP, .duckOthers])
                 try session.setActive(true)
