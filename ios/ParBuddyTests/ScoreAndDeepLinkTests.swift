@@ -16,4 +16,14 @@ final class ScoreAndDeepLinkTests: XCTestCase {
         XCTAssertFalse(DeepLinkValidator.isValidMetaCallback(URL(string: "parbuddy://callback")!))
         XCTAssertFalse(DeepLinkValidator.isValidMetaCallback(URL(string: "other://callback?metaWearablesAction=register")!))
     }
+
+    func testUniversalLinkValidation() {
+        XCTAssertTrue(DeepLinkValidator.isValidMetaCallback(URL(string: "https://parbuddy.ourhootshouse.workers.dev/mwdat/callback?metaWearablesAction=register")!))
+        XCTAssertTrue(DeepLinkValidator.isValidMetaCallback(URL(string: "https://parbuddy.ourhootshouse.workers.dev/mwdat/callback?metaWearablesAction=requestPermission&permission=camera")!))
+        XCTAssertFalse(DeepLinkValidator.isValidMetaCallback(URL(string: "https://parbuddy.ourhootshouse.workers.dev/mwdat/callback")!))
+        XCTAssertFalse(DeepLinkValidator.isValidMetaCallback(URL(string: "https://parbuddy.ourhootshouse.workers.dev/privacy?metaWearablesAction=register")!))
+        XCTAssertFalse(DeepLinkValidator.isValidMetaCallback(URL(string: "http://parbuddy.ourhootshouse.workers.dev/mwdat/callback?metaWearablesAction=register")!))
+        XCTAssertFalse(DeepLinkValidator.isValidMetaCallback(URL(string: "https://parbuddy.ourhootshouse.workers.dev.evil.example/mwdat/callback?metaWearablesAction=register")!))
+        XCTAssertFalse(DeepLinkValidator.isValidMetaCallback(URL(string: "https://evil.example/?metaWearablesAction=register")!))
+    }
 }

@@ -17,8 +17,8 @@ settings:
     MARKETING_VERSION: 2.0.0
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: 35D764JJVH
-    META_APP_ID: "0"
-    CLIENT_TOKEN: "developer-mode-placeholder"
+    META_APP_ID: "1636600215154872"
+    CLIENT_TOKEN: "AR|1636600215154872|2bd4d698e8193a8c9809d414225520ff"
     PARBUDDY_API_BASE: "https://parbuddy.ourhootshouse.workers.dev"
 packages:
   MetaWearablesDAT:
@@ -51,7 +51,7 @@ targets:
           CODE_SIGN_STYLE: Manual
           CODE_SIGN_IDENTITY: "Apple Distribution"
           DEVELOPMENT_TEAM: 35D764JJVH
-          PROVISIONING_PROFILE_SPECIFIER: "ParBuddy App Store"
+          PROVISIONING_PROFILE_SPECIFIER: "ParBuddy App Store AD"
     entitlements:
       path: ParBuddy/ParBuddy.entitlements
     info:
@@ -66,7 +66,7 @@ targets:
             CFBundleURLSchemes:
               - parbuddy
         MWDAT:
-          AppLinkURLScheme: "parbuddy://"
+          AppLinkURLScheme: "https://parbuddy.ourhootshouse.workers.dev/mwdat/callback"
           MetaAppID: "$(META_APP_ID)"
           ClientToken: "$(CLIENT_TOKEN)"
           TeamID: "$(DEVELOPMENT_TEAM)"

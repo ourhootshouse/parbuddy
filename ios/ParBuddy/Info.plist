@@ -36,7 +36,7 @@
 	<key>MWDAT</key>
 	<dict>
 		<key>AppLinkURLScheme</key>
-		<string>parbuddy://</string>
+		<string>https://parbuddy.ourhootshouse.workers.dev/mwdat/callback</string>
 		<key>MetaAppID</key>
 		<string>$(META_APP_ID)</string>
 		<key>ClientToken</key>
