@@ -65,11 +65,10 @@ struct FlightCurve: Equatable, Sendable {
 
     /// Summarizes the curve as a BezierArc for Start / Apex / Land drag handles.
     var bezierSummary: BezierArc {
-        BezierArc(
-            start: start,
-            control: ShotTracerMath.controlPoint(start: start, apex: apex, end: end),
-            end: end,
-            apex: apex
+        var ctrl = ShotTracerMath.controlPoint(start: start, apex: apex, end: end)
+        ctrl.y = max(-0.18, ctrl.y)
+        return ShotTracerMath.clampedToFrame(
+            BezierArc(start: start, control: ctrl, end: end, apex: apex)
         )
     }
 }
