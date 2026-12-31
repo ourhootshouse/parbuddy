@@ -72,8 +72,51 @@ struct CourseDetail: Codable, Hashable, Sendable, Identifiable {
     }
 
     func totalYards(teeId: String) -> Int {
-        holes.compactMap { $0.teeYards?[teeId] ?? $0.yards }.reduce(0, +)
+        holes.compactMap { holeYards(for: $0, teeId: teeId) }.reduce(0, +)
     }
+
+    /// True when at least one hole carries a scorecard yardage for this tee.
+    func hasScorecardYardage(teeId: String) -> Bool {
+        holes.contains { $0.teeYards?[teeId] != nil }
+    }
+
+    private func holeYards(for hole: HoleGeometry, teeId: String) -> Int? {
+        if let yards = hole.teeYards?[teeId] { return yards }
+        // Only fall back to the hole's single yardage when the course has no per-tee
+        // scorecard at all. Otherwise a tee without data would silently borrow
+        // another tee's yardage and every tee would show the same total.
+        if holes.contains(where: { !($0.teeYards ?? [:]).isEmpty }) { return nil }
+        return hole.yards
+    }
+
+    /// Honest tee list for display and round setup.
+    ///
+    /// When a course has no per-tee yardages (most OpenStreetMap courses, and older
+    /// bundled data), listing several named tees makes every tee show the same total.
+    /// In that case collapse to a single "Course" tee that carries the one known
+    /// yardage, the way golf apps show only the tees a scorecard actually has.
+    /// When per-tee yardages exist, drop any tee that has none.
+    func normalizedTees() -> CourseDetail {
+        var copy = self
+        let withData = tees.filter { hasScorecardYardage(teeId: $0.id) }
+        if !withData.isEmpty {
+            copy.tees = withData
+            return copy
+        }
+        guard tees.count > 1 || tees.isEmpty else { return copy }
+        copy.tees = [TeeSet(id: CourseDetail.courseTeeId, name: "Course", rating: nil, slope: nil)]
+        copy.holes = holes.map { hole in
+            var h = hole
+            if h.yards == nil {
+                let measured = GeoMath.yards(from: h.tee, to: h.green.center)
+                if measured > 0 { h.yards = measured }
+            }
+            return h
+        }
+        return copy
+    }
+
+    static let courseTeeId = "course"
 }
 
 enum FairwayResult: String, Codable, Sendable, CaseIterable {

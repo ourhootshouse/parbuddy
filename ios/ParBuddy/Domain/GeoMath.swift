@@ -128,10 +128,25 @@ enum GeoMath {
     }
 
     static func teePreviewYardages(hole: HoleGeometry, unit: DistanceUnit = .yards) -> YardageFix {
-        YardageFix(
-            front: distance(from: hole.tee, to: hole.green.front, unit: unit),
-            center: distance(from: hole.tee, to: hole.green.center, unit: unit),
-            back: distance(from: hole.tee, to: hole.green.back, unit: unit),
+        var front = distance(from: hole.tee, to: hole.green.front, unit: unit)
+        var center = distance(from: hole.tee, to: hole.green.center, unit: unit)
+        var back = distance(from: hole.tee, to: hole.green.back, unit: unit)
+        // The hole passed in has already been resolved for the selected tee
+        // (RoundSession.startRound applies the tee). When that tee has a scorecard
+        // yardage but no mapped tee-box coordinate, the straight-line tee-to-green
+        // distance belongs to whichever tee box was mapped. Shift the preview so the
+        // center matches the selected tee's scorecard yardage, keeping the
+        // front/back spread from the green geometry.
+        if let scorecard = displayHoleYards(hole.yards, unit: unit), scorecard > 0, center > 0 {
+            let delta = scorecard - center
+            front = max(1, front + delta)
+            back = max(1, back + delta)
+            center = scorecard
+        }
+        return YardageFix(
+            front: front,
+            center: center,
+            back: back,
             accuracyYards: nil,
             isStale: false,
             warning: teePreviewBadge,

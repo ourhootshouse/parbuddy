@@ -1,3 +1,11 @@
+// Bundled scorecards. Per-tee yardages and ratings for the well-known courses:
+// - Pebble Beach Golf Links: GolfPass scorecard,
+//   https://www.golfpass.com/courses/15191-pebble-beach-golf-linkstm/scorecard-and-layout
+//   (same hole values appear on OpenStreetMap golf=hole ways as dist:blue/gold/white/green/red).
+// - Bethpage Black: Wikipedia "Bethpage Black Course" scorecard,
+//   https://en.wikipedia.org/wiki/Bethpage_Black_Course
+// - Dyker Beach Golf Course: TheGrint scorecard,
+//   https://thegrint.com/golf-courses/us/new-york/dyker-beach-golf-course/dyker-beach-golf-course
 import demo from "./demo-courses.json";
 import type { CourseDetail, CourseSummary } from "./types";
 
