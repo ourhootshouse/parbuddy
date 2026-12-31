@@ -48,6 +48,9 @@ final class DATGlassesBridge: GlassesBridging {
     private var inputsPermissionDenied = false
     private var loggedSleepSkip = false
     private var lastDeferredLog: String?
+    private var displayWatchdogTask: Task<Void, Never>?
+    private var lastVisibleContent: GlassesDisplayContent?
+    private var lastRecoveryLimitAt: Date?
     private var inputEventCount = 0
     private var sessionPaused = false
     private var captureShortPressTask: Task<Void, Never>?
@@ -116,6 +119,15 @@ final class DATGlassesBridge: GlassesBridging {
             center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in
                     guard let self else { return }
+                    // Coming back to the app: make sure the glasses still show the HUD.
+                    if self.session?.state == .started {
+                        self.shownContent = nil
+                        if let display = self.display, display.state == .stopped {
+                            self.recoverDisplay(reason: "app became active")
+                        } else {
+                            self.scheduleDisplaySend(reason: "app became active")
+                        }
+                    }
                     if self.awaitingRegistration {
                         self.diag.log("ParBuddy returned to the foreground; checking registration")
                     }
@@ -381,6 +393,7 @@ final class DATGlassesBridge: GlassesBridging {
                 diag.log("Glasses display: HUD cleared for sleep")
             }
             shownContent = content
+            if case .hud = content { lastVisibleContent = content }
             lastDisplaySend = Date()
         } catch {
             shownContent = nil
@@ -417,12 +430,63 @@ final class DATGlassesBridge: GlassesBridging {
     }
 
     /// Restarts a stopped display and re-pushes the HUD the round wants.
+    /// Periodically makes sure the glasses still show what the round wants.
+    /// Covers silent blanks: the glasses display sleeping, content dropped without a
+    /// state change, or a send that never reached the glasses.
+    private func startDisplayWatchdog() {
+        guard displayWatchdogTask == nil else { return }
+        displayWatchdogTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                guard let self, !Task.isCancelled else { return }
+                self.displayWatchdogTick()
+            }
+        }
+    }
+
+    private func displayWatchdogTick() {
+        guard let session, session.state == .started, !sessionPaused else { return }
+        guard let desired = desiredContent else { return }
+        guard let display else {
+            let capable = Wearables.shared.devices.contains { Wearables.shared.deviceForIdentifier($0)?.supportsDisplay() == true }
+            if capable { recoverDisplay(reason: "watchdog: no display attached") }
+            return
+        }
+        if display.state == .stopped {
+            diag.log("Glasses display: watchdog found display stopped; restarting")
+            recoverDisplay(reason: "watchdog: display stopped")
+            return
+        }
+        guard display.state == .started else { return }
+        let wantsVisible: Bool
+        switch desired {
+        case .hud(let snapshot, _):
+            wantsVisible = !snapshot.sleeping || !GlassesDisplayPolicy.allowsSleepClear(inputsActive: inputsActive)
+        case .cleared:
+            wantsVisible = !GlassesDisplayPolicy.allowsSleepClear(inputsActive: inputsActive)
+        }
+        if wantsVisible, shownContent == nil || shownContent == .cleared {
+            diag.log("Glasses display: watchdog re-pushing the HUD (display shows \(shownContent == .cleared ? "cleared" : "unknown") content)")
+            if case .cleared = desired { desiredContent = lastVisibleContent ?? desired }
+            scheduleDisplaySend(reason: "watchdog")
+            return
+        }
+        // Silent-blank safety net: redraw unchanged content every 20 seconds while the HUD should be visible.
+        if wantsVisible, let last = lastDisplaySend, Date().timeIntervalSince(last) >= 20 {
+            shownContent = nil
+            scheduleDisplaySend(reason: "watchdog refresh")
+        }
+    }
+
     private func recoverDisplay(reason: String) {
         guard displayRecoveryTask == nil else { return }
         guard let session, session.state == .started else { return }
-        guard displayRecoveryAttempts < 5 else {
-            diag.log("Glasses display: recovery limit reached (\(reason)); will retry on the next session start")
-            return
+        if displayRecoveryAttempts >= 5 {
+            // Keep trying slowly instead of giving up for the rest of the session.
+            if let last = lastRecoveryLimitAt, Date().timeIntervalSince(last) < 30 { return }
+            lastRecoveryLimitAt = Date()
+            displayRecoveryAttempts = 0
+            diag.log("Glasses display: recovery limit reached (\(reason)); trying again after a pause")
         }
         displayRecoveryAttempts += 1
         let attempt = displayRecoveryAttempts
@@ -539,6 +603,14 @@ final class DATGlassesBridge: GlassesBridging {
             onCaptureGesture?()
         case .holeStep(let delta):
             onHoleStep?(delta)
+        case .wake:
+            diag.log("Glasses display: Refresh button pressed; redrawing the HUD")
+            shownContent = nil
+            if let display, display.state == .stopped {
+                recoverDisplay(reason: "refresh button")
+            } else {
+                scheduleDisplaySend(reason: "refresh button")
+            }
         case .none:
             break
         }
@@ -631,6 +703,8 @@ final class DATGlassesBridge: GlassesBridging {
         displayStateToken = nil
         displayRecoveryTask?.cancel()
         displayRecoveryTask = nil
+        displayWatchdogTask?.cancel()
+        displayWatchdogTask = nil
         display = nil
         shownContent = nil
         session = nil
@@ -647,6 +721,7 @@ final class DATGlassesBridge: GlassesBridging {
                 display = cap
                 observeDisplay(cap)
                 cap.start()
+                startDisplayWatchdog()
                 supportsDisplay = true
             } catch {
                 supportsDisplay = false

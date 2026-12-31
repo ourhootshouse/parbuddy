@@ -5,7 +5,8 @@ struct HUDFallback {
     let perform: @Sendable (GlassesInputAction) -> Void
 
     func button(_ label: String, _ action: GlassesInputAction, primary: Bool = false) -> MWDATDisplay.Button {
-        MWDATDisplay.Button(label: label, style: primary ? .primary : .secondary, onClick: { perform(action) })
+        let button = MWDATDisplay.Button(label: label, style: primary ? .primary : .secondary, onClick: { perform(action) })
+        return primary ? button.actionRole(.primary) : button
     }
 }
 
@@ -43,11 +44,15 @@ enum HUDLayout {
                 Text("↑↓ score · ←→ holes · double-tap to enter", style: .meta, color: .secondary)
             }
             if let fallback {
-                FlexBox(direction: .row, spacing: 8, wrap: true) {
+                // ButtonGroup is the SDK's supported container for focusable display buttons.
+                ButtonGroup(alignment: .center) {
                     fallback.button("Prev hole", .holeStep(-1))
                     fallback.button("Score", .scorePrompt, primary: true)
                     fallback.button("Next hole", .holeStep(1))
+                }
+                ButtonGroup(alignment: .center) {
                     fallback.button("Voice", .voice)
+                    fallback.button("Refresh", .wake)
                 }
             }
         }
@@ -63,15 +68,15 @@ enum HUDLayout {
             Text("H\(hole) · Par \(par)", style: .meta, color: .secondary)
             Text("\(strokes)", style: .heading)
             if let fallback {
-                FlexBox(direction: .row, spacing: 8, wrap: true) {
+                ButtonGroup(alignment: .center) {
                     fallback.button("−1", .scoreNudge(-1))
                     fallback.button("+1", .scoreNudge(1))
                     fallback.button("Save", .scoreConfirm, primary: true)
                 }
-                FlexBox(direction: .row, spacing: 8, wrap: true) {
+                ButtonGroup(alignment: .center) {
                     fallback.button("Prev hole", .holeStep(-1))
                     fallback.button("Next hole", .holeStep(1))
-                    fallback.button("Voice", .voice)
+                    fallback.button("Refresh", .wake)
                 }
             } else {
                 Text("↑↓ score · ←→ holes · double-tap to save", style: .meta, color: .secondary)
