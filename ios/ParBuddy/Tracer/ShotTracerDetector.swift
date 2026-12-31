@@ -10,86 +10,131 @@ struct BallDetection: Sendable {
     var impactTime: Double
     var addressTime: Double
     var horizonY: Double
+    var trackedPoints: [TracePoint]
 }
 
+struct AudioTransientPeak: Sendable {
+    var time: Double
+    var rms: Double
+    var sharpness: Double
+}
+
+/// Detects the ball at address, requires ball disappearance from its tee/turf spot
+/// (with audio transients and swing motion as supporting cues), tracks bright moving
+/// balls in flight against dark/contrasting skies, and estimates scene stabilization.
 enum ShotTracerDetector {
     struct Frame {
-        var t: Double
-        var width: Int
-        var height: Int
-        /// Luma 0...255
-        var luma: [Float]
-        /// Saturation 0...1
-        var saturation: [Float]
-        /// Blue minus green, positive in sky.
-        var blueOverGreen: [Float]
+        let t: Double
+        let width: Int
+        let height: Int
+        let r: [Float]
+        let g: [Float]
+        let b: [Float]
+        let luma: [Float]
+        let sat: [Float]
     }
 
     struct Blob {
-        var x: Double
-        var y: Double
-        var area: Int
-        var contrast: Float
+        let x: Double
+        let y: Double
+        let area: Int
+        let contrast: Double
     }
 
-    /// Finds impact and the ball at address. Returns nil when the clip cannot be read.
     static func analyze(video url: URL, deadline: Date) async -> BallDetection? {
         let asset = AVURLAsset(url: url)
-        let duration = (try? await asset.load(.duration).seconds) ?? 0
-        guard duration > 0.2 else { return nil }
-
-        let audioImpact = await audioImpactTime(asset: asset, duration: duration)
-        let frames = orientedFrames(asset: asset, duration: duration, fps: 12, maxWidth: 240, deadline: deadline)
-        guard frames.count >= 3 else { return nil }
-
-        let motionImpact = motionImpactTime(frames: frames)
-        let impact: Double
-        if let audioImpact, let motionImpact, abs(audioImpact - motionImpact) < 1.2 {
-            impact = audioImpact
-        } else if let audioImpact {
-            impact = audioImpact
-        } else if let motionImpact {
-            impact = motionImpact
-        } else {
-            impact = min(duration * 0.45, duration - 0.2)
+        guard let duration = try? await asset.load(.duration).seconds,
+              duration.isFinite, duration > 0.25 else {
+            return nil
         }
 
-        let addressTime = max(0, impact - 0.25)
-        let horizon = horizonY(frame: frames.min(by: { abs($0.t - addressTime) < abs($1.t - addressTime) }) ?? frames[0])
-        guard let ball = findBall(frames: frames, impact: impact, horizon: horizon) else {
+        async let audioPeaksTask = audioTransientPeaks(asset: asset, duration: duration)
+
+        // Scan ~12 fps (up to 220 frames) across the clip using real presentation timestamps
+        // so both 30fps and 120/240fps slow-mo clips work accurately.
+        let targetFPS = min(12.0, max(5.0, 220.0 / max(duration, 1.0)))
+        let frames = orientedFrames(
+            asset: asset,
+            duration: duration,
+            fps: targetFPS,
+            maxWidth: 360,
+            deadline: deadline
+        )
+        let audioPeaks = await audioPeaksTask
+        guard frames.count >= 6 else { return nil }
+
+        let refFrame = frames[min(frames.count / 3, frames.count - 1)]
+        let horizon = horizonY(frame: refFrame)
+        let motion = motionEnergy(frames: frames)
+        let golferX = golferColumnX(frames: frames)
+
+        // 1. Primary path: Ball-disappearance-anchored impact detection (white OR yellow balls).
+        // Immune to practice swings (ball returns) and other golfers' sounds (ball stays on tee).
+        if let hit = findDisappearingBall(
+            frames: frames,
+            motion: motion,
+            audioPeaks: audioPeaks,
+            golferX: golferX,
+            horizon: horizon
+        ) {
+            let addressTime = max(0, hit.impactTime - 0.8)
+            let tracked = trackFlightPoints(
+                asset: asset,
+                impactTime: hit.impactTime,
+                duration: duration,
+                ball: TracePoint(x: hit.x, y: hit.y, t: 0),
+                golferX: golferX,
+                deadline: deadline
+            )
             return BallDetection(
-                point: TracePoint(x: 0.5, y: 0.74, t: addressTime),
-                confidence: 0,
-                impactTime: impact,
+                point: TracePoint(x: hit.x, y: hit.y, t: 0),
+                confidence: hit.confidence,
+                impactTime: hit.impactTime,
                 addressTime: addressTime,
-                horizonY: horizon
+                horizonY: horizon,
+                trackedPoints: tracked
             )
         }
+
+        // 2. Fallback: Use best motion/audio impact cue and flag low confidence so the UI
+        // pre-fills the best guess and invites a quick ball tap + shape pick.
+        let fallbackImpact = motionImpactTime(frames: frames, motion: motion)
+            ?? audioPeaks.first?.time
+            ?? (duration * 0.45)
         return BallDetection(
-            point: TracePoint(x: ball.x, y: ball.y, t: addressTime),
-            confidence: ball.confidence,
-            impactTime: impact,
-            addressTime: addressTime,
-            horizonY: horizon
+            point: TracePoint(x: 0.50, y: 0.72, t: 0),
+            confidence: 0.20,
+            impactTime: fallbackImpact,
+            addressTime: max(0, fallbackImpact - 0.8),
+            horizonY: horizon,
+            trackedPoints: []
         )
     }
 
-    // MARK: - Frames
+    // MARK: - Frame Extraction
 
-    static func orientedFrames(asset: AVAsset, duration: Double, fps: Double, maxWidth: CGFloat, deadline: Date) -> [Frame] {
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: maxWidth, height: maxWidth * 2.2)
-        generator.requestedTimeToleranceBefore = CMTime(seconds: 0.04, preferredTimescale: 600)
-        generator.requestedTimeToleranceAfter = CMTime(seconds: 0.04, preferredTimescale: 600)
+    static func orientedFrames(
+        asset: AVAsset,
+        duration: Double,
+        fps: Double,
+        maxWidth: CGFloat,
+        deadline: Date
+    ) -> [Frame] {
+        let gen = AVAssetImageGenerator(asset: asset)
+        gen.appliesPreferredTrackTransform = true
+        gen.maximumSize = CGSize(width: maxWidth, height: maxWidth * 2.2)
+        gen.requestedTimeToleranceBefore = CMTime(seconds: 0.04, preferredTimescale: 600)
+        gen.requestedTimeToleranceAfter = CMTime(seconds: 0.04, preferredTimescale: 600)
+
+        let step = 1.0 / max(fps, 1.0)
         var frames: [Frame] = []
-        let step = 1.0 / fps
-        var t = 0.0
-        while t < duration - 0.02 {
-            if Date() > deadline { break }
-            if let cg = try? generator.copyCGImage(at: CMTime(seconds: t, preferredTimescale: 600), actualTime: nil),
-               let frame = makeFrame(cg, t: t) {
-                frames.append(frame)
+        var t = 0.05
+        while t < duration - 0.03 && Date() < deadline && frames.count < 240 {
+            let cm = CMTime(seconds: t, preferredTimescale: 600)
+            var actual = CMTime.zero
+            if let cg = try? gen.copyCGImage(at: cm, actualTime: &actual),
+               let f = makeFrame(cg, t: actual.seconds.isFinite ? actual.seconds : t) {
+                frames.append(f)
             }
             t += step
         }
@@ -97,349 +142,648 @@ enum ShotTracerDetector {
     }
 
     static func makeFrame(_ image: CGImage, t: Double) -> Frame? {
-        let width = image.width
-        let height = image.height
-        guard width > 8, height > 8 else { return nil }
-        var rgba = [UInt8](repeating: 0, count: width * height * 4)
-        let ok = rgba.withUnsafeMutableBytes { raw -> Bool in
-            guard let ctx = CGContext(
-                data: raw.baseAddress,
-                width: width,
-                height: height,
-                bitsPerComponent: 8,
-                bytesPerRow: width * 4,
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ) else { return false }
-            ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-            return true
-        }
-        guard ok else { return nil }
-        var luma = [Float](repeating: 0, count: width * height)
-        var sat = [Float](repeating: 0, count: width * height)
-        var bog = [Float](repeating: 0, count: width * height)
-        for i in 0..<(width * height) {
-            let r = Float(rgba[i * 4])
-            let g = Float(rgba[i * 4 + 1])
-            let b = Float(rgba[i * 4 + 2])
+        let w = image.width
+        let h = image.height
+        guard w >= 16, h >= 16 else { return nil }
+        var bytes = [UInt8](repeating: 0, count: w * h * 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &bytes,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: w * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+
+        let count = w * h
+        var rArr = [Float](repeating: 0, count: count)
+        var gArr = [Float](repeating: 0, count: count)
+        var bArr = [Float](repeating: 0, count: count)
+        var luma = [Float](repeating: 0, count: count)
+        var sat = [Float](repeating: 0, count: count)
+
+        for i in 0..<count {
+            let o = i * 4
+            let r = Float(bytes[o])
+            let g = Float(bytes[o + 1])
+            let b = Float(bytes[o + 2])
+            rArr[i] = r
+            gArr[i] = g
+            bArr[i] = b
             luma[i] = 0.299 * r + 0.587 * g + 0.114 * b
             let mx = max(r, max(g, b))
             let mn = min(r, min(g, b))
             sat[i] = mx > 1 ? (mx - mn) / mx : 0
-            bog[i] = b - g
         }
-        return Frame(t: t, width: width, height: height, luma: luma, saturation: sat, blueOverGreen: bog)
+        return Frame(t: t, width: w, height: h, r: rArr, g: gArr, b: bArr, luma: luma, sat: sat)
     }
 
-    // MARK: - Impact
+    // MARK: - Audio Transients
 
-    static func motionImpactTime(frames: [Frame]) -> Double? {
-        guard frames.count >= 4 else { return nil }
-        var diffs: [(Double, Float)] = []
-        for i in 1..<frames.count {
-            let a = frames[i - 1]
-            let b = frames[i]
-            guard a.width == b.width, a.height == b.height else { continue }
-            var sum: Float = 0
-            let count = a.luma.count
-            var n = 0
-            var idx = 0
-            while idx < count {
-                sum += abs(a.luma[idx] - b.luma[idx])
-                n += 1
-                idx += 3
-            }
-            diffs.append((b.t, sum / Float(max(n, 1))))
+    static func audioTransientPeaks(asset: AVAsset, duration: Double) async -> [AudioTransientPeak] {
+        guard let tracks = try? await asset.loadTracks(withMediaType: .audio),
+              let audioTrack = tracks.first,
+              let reader = try? AVAssetReader(asset: asset) else {
+            return []
         }
-        guard diffs.count >= 3 else { return nil }
-        // Impact is followed by the swing and often a camera pan, so look for the first
-        // sustained rise in motion after a quiet address, not the global maximum.
-        var bestTime: Double?
-        var bestScore: Float = 0
-        for i in 2..<diffs.count {
-            let prev = (diffs[i - 1].1 + diffs[i - 2].1) / 2
-            let rise = diffs[i].1 - prev
-            if diffs[i].1 > 6, rise > bestScore, rise > max(2.5, prev * 0.8) {
-                bestScore = rise
-                bestTime = diffs[i - 1].0
-            }
-        }
-        return bestTime
-    }
-
-    static func audioImpactTime(asset: AVAsset, duration: Double) async -> Double? {
-        guard let track = try? await asset.loadTracks(withMediaType: .audio).first else { return nil }
-        guard let reader = try? AVAssetReader(asset: asset) else { return nil }
-        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+        let settings: [String: Any] = [
             AVFormatIDKey: kAudioFormatLinearPCM,
-            AVLinearPCMBitDepthKey: 32,
-            AVLinearPCMIsFloatKey: true,
-            AVLinearPCMIsNonInterleaved: false,
-            AVSampleRateKey: 16000,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false,
             AVNumberOfChannelsKey: 1,
-        ])
-        guard reader.canAdd(output) else { return nil }
+            AVSampleRateKey: 16000
+        ]
+        let output = AVAssetReaderTrackOutput(track: audioTrack, outputSettings: settings)
+        guard reader.canAdd(output) else { return [] }
         reader.add(output)
-        guard reader.startReading() else { return nil }
+        guard reader.startReading() else { return [] }
+
         var samples: [Float] = []
-        samples.reserveCapacity(Int(duration * 16000) + 16000)
-        while let sample = output.copyNextSampleBuffer() {
-            guard let block = CMSampleBufferGetDataBuffer(sample) else { continue }
-            let length = CMBlockBufferGetDataLength(block)
-            var data = [Float](repeating: 0, count: length / 4)
-            data.withUnsafeMutableBytes { raw in
-                _ = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: raw.baseAddress!)
+        samples.reserveCapacity(Int(min(duration, 45) * 16000))
+        while let buf = output.copyNextSampleBuffer() {
+            guard let block = CMSampleBufferGetDataBuffer(buf) else { continue }
+            var length = 0
+            var ptr: UnsafeMutablePointer<Int8>?
+            guard CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &length, dataPointerOut: &ptr) == kCMBlockBufferNoErr,
+                  let ptr else { continue }
+            let count = length / 2
+            ptr.withMemoryRebound(to: Int16.self, capacity: count) { ints in
+                for i in 0..<count {
+                    samples.append(Float(ints[i]) / 32768.0)
+                }
             }
-            samples.append(contentsOf: data)
-            if samples.count > 16000 * 90 { break }
         }
-        guard samples.count > 1600 else { return nil }
-        let win = 160 // 10 ms
-        let n = samples.count / win
-        var energy = [Float](repeating: 0, count: n)
-        for i in 0..<n {
-            var sum: Float = 0
+
+        let win = 320 // 20 ms at 16 kHz
+        let nBins = samples.count / win
+        guard nBins >= 10 else { return [] }
+        var rms = [Double](repeating: 0, count: nBins)
+        for b in 0..<nBins {
+            var sumSq = 0.0
+            let base = b * win
             for j in 0..<win {
-                let v = samples[i * win + j]
-                sum += v * v
+                let s = Double(samples[base + j])
+                sumSq += s * s
             }
-            energy[i] = sqrt(sum / Float(win))
+            rms[b] = sqrt(sumSq / Double(win))
         }
-        // The first sharp transient is the strike. Later peaks are often footsteps
-        // or the golfer walking, which can be louder than impact.
-        let start = 30 // ignore the first 0.3 s
-        for i in start..<n {
-            let lo = max(0, i - 30)
-            let window = Array(energy[lo..<i]).sorted()
-            let median = window[window.count / 2] + 1e-5
-            let ratio = energy[i] / median
-            if ratio > 4.5, energy[i] > 0.01 {
-                return Double(i) * 0.01
+
+        let sortedRMS = rms.sorted()
+        let p85 = sortedRMS[min(sortedRMS.count - 1, Int(Double(sortedRMS.count) * 0.85))]
+        let thr = max(0.015, p85 * 1.4)
+
+        var peaks: [AudioTransientPeak] = []
+        for i in 2..<(nBins - 2) {
+            let v = rms[i]
+            guard v > thr else { continue }
+            // Must be local max within ±160ms
+            let lo = max(0, i - 8)
+            let hi = min(nBins - 1, i + 8)
+            var isMax = true
+            for k in lo...hi where rms[k] > v { isMax = false; break }
+            guard isMax else { continue }
+
+            // Local 1.0s baseline median
+            let bLo = max(0, i - 25)
+            let bHi = min(nBins - 1, i + 25)
+            let localSlice = Array(rms[bLo...bHi]).sorted()
+            let med = localSlice[localSlice.count / 2]
+            let ratio = v / max(med, 0.002)
+            guard ratio > 2.0 else { continue }
+
+            let t = Double(i) * 0.02
+            if let last = peaks.last, t - last.time < 0.35 {
+                if v > last.rms {
+                    peaks[peaks.count - 1] = AudioTransientPeak(time: t, rms: v, sharpness: ratio)
+                }
+            } else {
+                peaks.append(AudioTransientPeak(time: t, rms: v, sharpness: ratio))
             }
         }
-        return nil
+        return peaks
     }
 
-    // MARK: - Ball
+    // MARK: - Scene Analysis (Horizon, Motion, Golfer Column)
 
     static func horizonY(frame: Frame) -> Double {
         let w = frame.width
         let h = frame.height
-        // First row from the top where the middle band stops looking like sky.
-        let x0 = w / 4
-        let x1 = (w * 3) / 4
-        // Clouds are bright but not blue, so require the ground (green over blue)
-        // to hold for several rows before calling it the horizon.
+        let yStart = Int(Double(h) * 0.25)
+        let yEnd = Int(Double(h) * 0.72)
         var run = 0
-        for y in 0..<h {
-            var ground = 0
-            var count = 0
-            for x in stride(from: x0, to: x1, by: 2) {
-                let i = y * w + x
-                if frame.blueOverGreen[i] < -8 { ground += 1 }
-                count += 1
+        for y in yStart..<yEnd {
+            var greenSum: Float = 0
+            let rowOff = y * w
+            for x in stride(from: 0, to: w, by: 2) {
+                let idx = rowOff + x
+                greenSum += frame.g[idx] - 0.5 * (frame.r[idx] + frame.b[idx])
             }
-            let isGround = count > 0 && Double(ground) / Double(count) > 0.55
-            run = isGround ? run + 1 : 0
-            if run >= 6 && y > h / 6 {
-                let top = y - run + 1
-                return min(0.62, max(0.18, Double(top) / Double(h)))
+            let meanGreen = greenSum / Float(max(1, w / 2))
+            if meanGreen > 7.5 {
+                run += 1
+                if run >= 14 {
+                    return Double(y - 14) / Double(h)
+                }
+            } else {
+                run = 0
             }
         }
-        return 0.40
+        return 0.46
     }
 
-    static func blobs(in frame: Frame, horizon: Double) -> [Blob] {
-        let w = frame.width
-        let h = frame.height
-        var mask = [Bool](repeating: false, count: w * h)
-        let yStart = max(1, Int(Double(h) * max(horizon + 0.04, 0.38)))
-        let radius = 4
-        for y in yStart..<(h - 1) {
-            for x in 1..<(w - 1) {
-                let i = y * w + x
-                let lum = frame.luma[i]
-                if lum < 150 || frame.saturation[i] > 0.32 { continue }
-                var neighbors: [Float] = []
-                neighbors.reserveCapacity(16)
-                for dy in [-radius, radius] {
-                    let yy = min(max(y + dy, 0), h - 1)
-                    neighbors.append(frame.luma[yy * w + x])
-                }
-                for dx in [-radius, radius] {
-                    let xx = min(max(x + dx, 0), w - 1)
-                    neighbors.append(frame.luma[y * w + xx])
-                }
-                let bg = neighbors.reduce(0, +) / Float(neighbors.count)
-                if lum - bg > 32 {
-                    mask[i] = true
+    static func motionEnergy(frames: [Frame]) -> [Double] {
+        guard frames.count >= 2 else { return [0] }
+        var out = [Double](repeating: 0, count: frames.count)
+        for i in 1..<frames.count {
+            let a = frames[i - 1].luma
+            let b = frames[i].luma
+            let count = min(a.count, b.count)
+            var sum = 0.0
+            for k in stride(from: 0, to: count, by: 4) {
+                sum += Double(abs(a[k] - b[k]))
+            }
+            out[i] = sum / Double(max(1, count / 4))
+        }
+        return out
+    }
+
+    static func motionImpactTime(frames: [Frame], motion: [Double]) -> Double? {
+        guard frames.count >= 4, motion.count == frames.count else { return nil }
+        var bestI = 1
+        var bestV = -1.0
+        for i in 1..<(frames.count - 1) {
+            if motion[i] > bestV {
+                bestV = motion[i]
+                bestI = i
+            }
+        }
+        return frames[bestI].t
+    }
+
+    /// Finds the horizontal x-column (0...1) of the golfer's swinging torso so shoes/gloves
+    /// directly under the golfer don't masquerade as the golf ball.
+    static func golferColumnX(frames: [Frame]) -> Double {
+        guard frames.count >= 3 else { return 0.28 }
+        let w = frames[0].width
+        let h = frames[0].height
+        let y0 = Int(Double(h) * 0.25)
+        let y1 = Int(Double(h) * 0.68)
+        var col = [Double](repeating: 0, count: w)
+        for i in 1..<frames.count {
+            let a = frames[i - 1].luma
+            let b = frames[i].luma
+            guard a.count == b.count else { continue }
+            for y in stride(from: y0, to: y1, by: 3) {
+                let row = y * w
+                for x in 0..<w {
+                    col[x] += Double(abs(a[row + x] - b[row + x]))
                 }
             }
         }
+        // Smooth column energy with a box window
+        let half = max(4, w / 16)
+        var bestX = w / 3
+        var bestSum = -1.0
+        for x in 0..<w {
+            let lo = max(0, x - half)
+            let hi = min(w - 1, x + half)
+            var s = 0.0
+            for k in lo...hi { s += col[k] }
+            if s > bestSum {
+                bestSum = s
+                bestX = x
+            }
+        }
+        return Double(bestX) / Double(w)
+    }
+
+    // MARK: - Disappearing Ball Detection (White + Yellow Balls)
+
+    private struct DisappearanceCandidate {
+        let score: Double
+        let x: Double
+        let y: Double
+        let impactTime: Double
+        let confidence: Double
+    }
+
+    private static func findDisappearingBall(
+        frames: [Frame],
+        motion: [Double],
+        audioPeaks: [AudioTransientPeak],
+        golferX: Double,
+        horizon: Double
+    ) -> DisappearanceCandidate? {
+        let w = frames[0].width
+        let h = frames[0].height
+
+        // Sample up to 16 frames across the first 85% of the clip to cluster stationary white/yellow balls.
+        let sampleCount = min(16, max(4, frames.count - 2))
+        let maxIdx = max(2, Int(Double(frames.count) * 0.85))
+        var clusters: [(x: Double, y: Double, count: Int)] = []
+
+        for s in 0..<sampleCount {
+            let fi = 1 + (s * (maxIdx - 1)) / max(1, sampleCount - 1)
+            let frame = frames[min(fi, frames.count - 1)]
+            let detected = candidateBlobs(in: frame, minY: max(0.58, horizon + 0.06), maxY: 0.88)
+            for b in detected {
+                var merged = false
+                for idx in clusters.indices {
+                    if abs(clusters[idx].x - b.x) < 5.5 && abs(clusters[idx].y - b.y) < 5.5 {
+                        let c = Double(clusters[idx].count)
+                        clusters[idx].x = (clusters[idx].x * c + b.x) / (c + 1)
+                        clusters[idx].y = (clusters[idx].y * c + b.y) / (c + 1)
+                        clusters[idx].count += 1
+                        merged = true
+                        break
+                    }
+                }
+                if !merged {
+                    clusters.append((x: b.x, y: b.y, count: 1))
+                }
+            }
+        }
+
+        let persistent = clusters.filter { $0.count >= 3 }
+        guard !persistent.isEmpty else { return nil }
+
+        let dt = frames.count >= 2 ? max(0.03, (frames.last!.t - frames.first!.t) / Double(frames.count - 1)) : 0.1
+        let wPre = max(4, Int(round(2.0 / dt)))
+        let minPostCount = max(3, Int(round(0.4 / dt)))
+        let refFrame = frames[min(frames.count / 3, frames.count - 1)]
+        let medianMotion = max(0.3, motion.sorted()[motion.count / 2])
+
+        var best: DisappearanceCandidate?
+
+        for cl in persistent {
+            let ix = Int(round(cl.x))
+            let iy = Int(round(cl.y))
+            let rIn = 4
+            let rOut = 11
+            guard ix >= rOut, ix < w - rOut, iy >= rOut, iy < h - rOut else { continue }
+
+            let normX = cl.x / Double(w)
+            let normY = cl.y / Double(h)
+            // Reject blobs directly under the golfer's swinging torso/shoes column.
+            if abs(normX - golferX) < 0.13 { continue }
+
+            // Check green-turf surround at reference frame.
+            let greenEx = ringGreenExcess(frame: refFrame, cx: ix, cy: iy, rMin: 5, rMax: 12)
+            if greenEx < 7.0 { continue }
+
+            // Compute 3D RGB color-distance presence curve across every frame.
+            var pres = [Double](repeating: 0, count: frames.count)
+            for (fi, f) in frames.enumerated() {
+                pres[fi] = patchColorContrast(frame: f, cx: ix, cy: iy, rIn: rIn, rOut: rOut)
+            }
+
+            guard frames.count > wPre + minPostCount + 2 else { continue }
+            for i in wPre..<(frames.count - minPostCount) {
+                let preSlice = Array(pres[max(0, i - wPre)..<max(1, i - 1)]).sorted()
+                guard !preSlice.isEmpty else { continue }
+                let preMed = preSlice[preSlice.count / 2]
+                let preP20 = preSlice[Int(Double(preSlice.count - 1) * 0.20)]
+                if preMed < 42.0 || preP20 < 28.0 { continue }
+
+                // Require the ball to stay GONE until the end of the clip (immune to practice swings!).
+                let postStart = min(frames.count - 1, i + 2)
+                let postSlice = Array(pres[postStart..<frames.count]).sorted()
+                guard postSlice.count >= 3 else { continue }
+                let postMed = postSlice[postSlice.count / 2]
+                let postP75 = postSlice[Int(Double(postSlice.count - 1) * 0.75)]
+                let drop = preMed - postMed
+                if drop < 30.0 || postP75 > preMed * 0.66 { continue }
+
+                let tDis = frames[i].t
+                let nearAudio = audioPeaks.filter { abs($0.time - tDis) <= 0.40 }
+                let tSnap: Double
+                let audioBonus: Double
+                if let nearest = nearAudio.min(by: { abs($0.time - tDis) < abs($1.time - tDis) }) {
+                    tSnap = nearest.time
+                    audioBonus = 70.0 + min(30.0, nearest.sharpness * 4.0)
+                } else {
+                    tSnap = tDis
+                    audioBonus = 0.0
+                }
+
+                let mLo = max(0, i - 3)
+                let mHi = min(motion.count - 1, i + 3)
+                let mPeak = (motion[mLo...mHi].max() ?? 0) / medianMotion
+                let fgBonus = normY >= 0.60 ? 45.0 : 0.0
+                let score = drop + audioBonus + min(25.0, mPeak * 4.0) + min(30.0, greenEx * 0.9) + fgBonus
+
+                if best == nil || score > best!.score {
+                    let conf = min(0.98, max(0.55, score / 280.0))
+                    best = DisappearanceCandidate(
+                        score: score,
+                        x: normX,
+                        y: normY,
+                        impactTime: tSnap,
+                        confidence: conf
+                    )
+                }
+            }
+        }
+        return best
+    }
+
+    /// Finds compact white OR yellow/optic-yellow golf ball blobs in the lower foreground.
+    private static func candidateBlobs(in frame: Frame, minY: Double, maxY: Double) -> [Blob] {
+        let w = frame.width
+        let h = frame.height
+        let y0 = max(6, Int(Double(h) * minY))
+        let y1 = min(h - 6, Int(Double(h) * maxY))
+        var mask = [Bool](repeating: false, count: w * h)
+
+        for y in y0..<y1 {
+            let row = y * w
+            for x in 6..<(w - 6) {
+                let idx = row + x
+                let l = frame.luma[idx]
+                let r = frame.r[idx]
+                let g = frame.g[idx]
+                let b = frame.b[idx]
+                // Fast local surround luma sample (4 points at radius 6)
+                let bg = 0.25 * (
+                    frame.luma[(y - 6) * w + x] +
+                    frame.luma[(y + 6) * w + x] +
+                    frame.luma[y * w + (x - 6)] +
+                    frame.luma[y * w + (x + 6)]
+                )
+                let isWhite = l > 135 && (l - bg) > 18 && frame.sat[idx] < 0.42
+                let isYellow = r > 175 && g > 155 && (r - b) > 55 && (g - b) > 45
+                if isWhite || isYellow {
+                    mask[idx] = true
+                }
+            }
+        }
+
+        // Connected components (4-connected flood fill)
         var visited = [Bool](repeating: false, count: w * h)
-        var result: [Blob] = []
+        var blobs: [Blob] = []
         var stack: [Int] = []
-        for start in 0..<(w * h) where mask[start] && !visited[start] {
-            stack.removeAll(keepingCapacity: true)
-            stack.append(start)
-            visited[start] = true
-            var xs: [Int] = []
-            var ys: [Int] = []
-            var contrastSum: Float = 0
-            while let i = stack.popLast() {
-                let x = i % w
-                let y = i / w
-                xs.append(x)
-                ys.append(y)
-                contrastSum += frame.luma[i]
-                for dy in -1...1 {
-                    for dx in -1...1 {
-                        let xx = x + dx
-                        let yy = y + dy
-                        if xx < 0 || yy < 0 || xx >= w || yy >= h { continue }
-                        let j = yy * w + xx
-                        if mask[j] && !visited[j] {
-                            visited[j] = true
-                            stack.append(j)
+        stack.reserveCapacity(128)
+
+        for y in y0..<y1 {
+            let row = y * w
+            for x in 6..<(w - 6) {
+                let start = row + x
+                guard mask[start] && !visited[start] else { continue }
+                visited[start] = true
+                stack.removeAll(keepingCapacity: true)
+                stack.append(start)
+                var sumX = 0.0, sumY = 0.0
+                var minX = x, maxX = x, minY_ = y, maxY_ = y
+                var area = 0
+                while let cur = stack.popLast() {
+                    let cx = cur % w
+                    let cy = cur / w
+                    sumX += Double(cx)
+                    sumY += Double(cy)
+                    minX = min(minX, cx); maxX = max(maxX, cx)
+                    minY_ = min(minY_, cy); maxY_ = max(maxY_, cy)
+                    area += 1
+                    if area > 100 { break }
+                    let neighbors = [cur - 1, cur + 1, cur - w, cur + w]
+                    for n in neighbors where n >= 0 && n < w * h && mask[n] && !visited[n] {
+                        visited[n] = true
+                        stack.append(n)
+                    }
+                }
+                let bw = maxX - minX + 1
+                let bh = maxY_ - minY_ + 1
+                let aspect = Double(bw) / Double(max(1, bh))
+                if area >= 4 && area <= 85 && bw <= 14 && bh <= 14 && aspect >= 0.45 && aspect <= 2.2 {
+                    blobs.append(Blob(x: sumX / Double(area), y: sumY / Double(area), area: area, contrast: 1.0))
+                }
+            }
+        }
+        return blobs
+    }
+
+    private static func ringGreenExcess(frame: Frame, cx: Int, cy: Int, rMin: Int, rMax: Int) -> Double {
+        let w = frame.width
+        var sum = 0.0
+        var count = 0
+        for dy in -rMax...rMax {
+            for dx in -rMax...rMax {
+                let d2 = dx * dx + dy * dy
+                guard d2 >= rMin * rMin && d2 <= rMax * rMax else { continue }
+                let idx = (cy + dy) * w + (cx + dx)
+                sum += Double(frame.g[idx] - 0.5 * (frame.r[idx] + frame.b[idx]))
+                count += 1
+            }
+        }
+        return count > 0 ? sum / Double(count) : 0
+    }
+
+    /// Peak RGB Euclidean distance of any pixel in `rIn` from the median RGB of `rOut`.
+    private static func patchColorContrast(frame: Frame, cx: Int, cy: Int, rIn: Int, rOut: Int) -> Double {
+        let w = frame.width
+        var rVals: [Float] = []
+        var gVals: [Float] = []
+        var bVals: [Float] = []
+        rVals.reserveCapacity(120)
+        gVals.reserveCapacity(120)
+        bVals.reserveCapacity(120)
+
+        for dy in stride(from: -rOut, through: rOut, by: 2) {
+            for dx in stride(from: -rOut, through: rOut, by: 2) {
+                if abs(dx) <= rIn && abs(dy) <= rIn { continue }
+                let idx = (cy + dy) * w + (cx + dx)
+                rVals.append(frame.r[idx])
+                gVals.append(frame.g[idx])
+                bVals.append(frame.b[idx])
+            }
+        }
+        guard !rVals.isEmpty else { return 0 }
+        rVals.sort(); gVals.sort(); bVals.sort()
+        let medR = rVals[rVals.count / 2]
+        let medG = gVals[gVals.count / 2]
+        let medB = bVals[bVals.count / 2]
+
+        var maxDist = 0.0
+        for dy in -rIn...rIn {
+            for dx in -rIn...rIn {
+                let idx = (cy + dy) * w + (cx + dx)
+                let dr = Double(frame.r[idx] - medR)
+                let dg = Double(frame.g[idx] - medG)
+                let db = Double(frame.b[idx] - medB)
+                let dist = sqrt(dr * dr + dg * dg + db * db)
+                if dist > maxDist { maxDist = dist }
+            }
+        }
+        return maxDist
+    }
+
+    // MARK: - Dark-Sky / High-Contrast In-Flight Ball Tracking
+
+    /// Tracks small bright moving specks rising from the ball into a dark/contrasting sky
+    /// after impact using a temporal high-pass filter `luma[t] - max(luma[t-2], luma[t+2])`.
+    static func trackFlightPoints(
+        asset: AVAsset,
+        impactTime: Double,
+        duration: Double,
+        ball: TracePoint,
+        golferX: Double,
+        deadline: Date
+    ) -> [TracePoint] {
+        let endT = min(duration - 0.03, impactTime + 1.8)
+        guard endT - impactTime > 0.25, Date() < deadline else { return [] }
+
+        let gen = AVAssetImageGenerator(asset: asset)
+        gen.appliesPreferredTrackTransform = true
+        gen.maximumSize = CGSize(width: 360, height: 640)
+        gen.requestedTimeToleranceBefore = CMTime(seconds: 0.015, preferredTimescale: 600)
+        gen.requestedTimeToleranceAfter = CMTime(seconds: 0.015, preferredTimescale: 600)
+
+        var frames: [Frame] = []
+        var t = impactTime
+        let step = 1.0 / 30.0
+        while t <= endT && Date() < deadline && frames.count < 56 {
+            var actual = CMTime.zero
+            if let cg = try? gen.copyCGImage(at: CMTime(seconds: t, preferredTimescale: 600), actualTime: &actual),
+               let f = makeFrame(cg, t: actual.seconds.isFinite ? actual.seconds : t) {
+                frames.append(f)
+            }
+            t += step
+        }
+        guard frames.count >= 7 else { return [] }
+
+        let w = frames[0].width
+        let h = frames[0].height
+        let yMax = max(12, Int(Double(h) * min(0.50, ball.y - 0.08)))
+        let yMin = max(8, Int(Double(h) * 0.04))
+
+        // Extract top dark-sky moving speck per frame, excluding golfer's body column.
+        var rawDetections: [TracePoint] = []
+        for i in 2..<(frames.count - 2) {
+            let cur = frames[i]
+            let prev = frames[i - 2]
+            let next = frames[i + 2]
+            let dt = cur.t - impactTime
+            guard dt > 0.06 else { continue }
+
+            var bestScore: Float = 14.0
+            var bestX = -1
+            var bestY = -1
+
+            for y in yMin..<yMax {
+                let row = y * w
+                for x in 8..<(w - 8) {
+                    let normX = Double(x) / Double(w)
+                    // Skip golfer's body/clubhead side
+                    if abs(normX - golferX) < 0.16 { continue }
+                    let idx = row + x
+                    let bg = max(prev.luma[idx], next.luma[idx])
+                    // Prefer dark sky / high contrast where ball is clearly brighter than background
+                    guard bg < 95 else { continue }
+                    let diff = cur.luma[idx] - bg
+                    if diff > bestScore {
+                        // Verify it's a compact dot, not a large moving arm/clubhead
+                        let ringBg = 0.25 * (
+                            cur.luma[(y - 5) * w + x] + cur.luma[(y + 5) * w + x] +
+                            cur.luma[y * w + (x - 5)] + cur.luma[y * w + (x + 5)]
+                        )
+                        if cur.luma[idx] - ringBg > 12 {
+                            bestScore = diff
+                            bestX = x
+                            bestY = y
                         }
                     }
                 }
             }
-            let area = xs.count
-            if area < 2 || area > 48 { continue }
-            let bw = (xs.max() ?? 0) - (xs.min() ?? 0) + 1
-            let bh = (ys.max() ?? 0) - (ys.min() ?? 0) + 1
-            if bw > 12 || bh > 12 { continue }
-            let aspect = Double(max(bw, bh)) / Double(max(1, min(bw, bh)))
-            if aspect > 2.4 { continue }
-            let cx = Double(xs.reduce(0, +)) / Double(area)
-            let cy = Double(ys.reduce(0, +)) / Double(area)
-            result.append(Blob(
-                x: cx / Double(w),
-                y: cy / Double(h),
-                area: area,
-                contrast: contrastSum / Float(area)
-            ))
+            if bestX >= 0 {
+                rawDetections.append(TracePoint(
+                    x: Double(bestX) / Double(w),
+                    y: Double(bestY) / Double(h),
+                    t: dt
+                ))
+            }
         }
-        return result
-    }
 
-    static func findBall(frames: [Frame], impact: Double, horizon: Double) -> (x: Double, y: Double, confidence: Double)? {
-        let window = frames.filter { $0.t >= max(0, impact - 2.2) && $0.t <= impact - 0.02 }
-        let sample = window.isEmpty ? Array(frames.prefix(6)) : window
-        guard !sample.isEmpty else { return nil }
-        let after = frames.filter { $0.t >= impact + 0.15 && $0.t <= impact + 1.4 }
-
-        struct Track {
-            var x: Double
-            var y: Double
-            var frames: Set<Int>
-            var brightness: Float
-            var observations: Int
-            var area: Double
-        }
-        var tracks: [Track] = []
-        for (index, frame) in sample.enumerated() {
-            for blob in blobs(in: frame, horizon: horizon) {
-                if let idx = tracks.firstIndex(where: { abs($0.x - blob.x) < 0.025 && abs($0.y - blob.y) < 0.025 }) {
-                    let n = Double(tracks[idx].observations)
-                    tracks[idx].x = (tracks[idx].x * n + blob.x) / (n + 1)
-                    tracks[idx].y = (tracks[idx].y * n + blob.y) / (n + 1)
-                    tracks[idx].frames.insert(index)
-                    tracks[idx].brightness += blob.contrast
-                    tracks[idx].observations += 1
-                    tracks[idx].area += Double(blob.area)
-                } else {
-                    tracks.append(Track(x: blob.x, y: blob.y, frames: [index], brightness: blob.contrast, observations: 1, area: Double(blob.area)))
+        // Keep only detections forming a smooth, monotonically consistent flight chain.
+        guard rawDetections.count >= 3 else { return [] }
+        var chain: [TracePoint] = []
+        for pt in rawDetections {
+            if let last = chain.last {
+                let dist = hypot(pt.x - last.x, pt.y - last.y)
+                let dt = max(0.02, pt.t - last.t)
+                if dist / dt < 0.95 {
+                    chain.append(pt)
+                }
+            } else {
+                // First point must be plausibly above the ball
+                if pt.y < ball.y - 0.05 && abs(pt.x - ball.x) < 0.30 {
+                    chain.append(pt)
                 }
             }
         }
-        guard !tracks.isEmpty else { return nil }
-
-        var afterBlobs: [Blob] = []
-        for frame in after {
-            afterBlobs.append(contentsOf: blobs(in: frame, horizon: horizon))
-        }
-
-        let framesCount = Double(sample.count)
-        let scored = tracks.map { track -> (Track, Double, Double) in
-            let persistence = Double(track.frames.count) / framesCount
-            let brightness = Double(track.brightness / Float(max(track.observations, 1))) / 255.0
-            let area = track.area / Double(max(track.observations, 1))
-            let stillThere = afterBlobs.contains { abs($0.x - track.x) < 0.04 && abs($0.y - track.y) < 0.04 }
-            let smallBonus = area <= 14 ? 0.25 : 0
-            let lowerBonus = track.y > horizon + 0.12 ? 0.15 : 0
-            // A golf ball is still before impact and gone right after it.
-            let goneBonus = (!after.isEmpty && !stillThere) ? 0.45 : 0
-            let score = persistence * 0.55 + brightness * 0.35 + smallBonus + lowerBonus + goneBonus
-            return (track, score, persistence)
-        }.sorted { $0.1 > $1.1 }
-
-        guard let best = scored.first else { return nil }
-        let persistence = best.2
-        let runnerUp = scored.dropFirst().first?.1 ?? 0
-        let margin = best.1 - runnerUp
-        var confidence = min(1, max(0, persistence * 0.55 + max(0, margin) * 0.9))
-        if persistence < 0.35 { confidence = min(confidence, 0.3) }
-        if best.0.y < horizon + 0.05 { confidence = min(confidence, 0.2) }
-        return (best.0.x, best.0.y, confidence)
+        return chain.count >= 3 ? chain : []
     }
 }
 
+/// Estimates smooth camera stabilization (translation + zoom) after impact via Vision
+/// image registration, filtered with zero-phase forward-backward smoothing.
 enum ShotTracerStabilizer {
-    /// Frame-to-frame translation from the address frame forward, normalized to the oriented frame.
     static func samples(video url: URL, from start: Double, deadline: Date) async -> [StabilizationSample] {
         let asset = AVURLAsset(url: url)
-        let duration = (try? await asset.load(.duration).seconds) ?? 0
-        guard duration > start else { return [] }
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: 180, height: 400)
-        generator.requestedTimeToleranceBefore = CMTime(seconds: 0.05, preferredTimescale: 600)
-        generator.requestedTimeToleranceAfter = CMTime(seconds: 0.05, preferredTimescale: 600)
-
-        var result: [StabilizationSample] = [StabilizationSample(t: start, offset: .zero)]
-        guard var previous = try? generator.copyCGImage(at: CMTime(seconds: start, preferredTimescale: 600), actualTime: nil) else {
-            return result
+        guard let duration = try? await asset.load(.duration).seconds,
+              duration.isFinite, duration > start + 0.1 else {
+            return []
         }
-        var cumulative = TraceOffset.zero
-        var t = start + 0.12
-        while t <= duration + 0.001 {
-            if Date() > deadline { break }
-            guard let current = try? generator.copyCGImage(at: CMTime(seconds: min(t, duration - 0.01), preferredTimescale: 600), actualTime: nil) else {
-                t += 0.12
+
+        let gen = AVAssetImageGenerator(asset: asset)
+        gen.appliesPreferredTrackTransform = true
+        gen.maximumSize = CGSize(width: 320, height: 568)
+        gen.requestedTimeToleranceBefore = CMTime(seconds: 0.03, preferredTimescale: 600)
+        gen.requestedTimeToleranceAfter = CMTime(seconds: 0.03, preferredTimescale: 600)
+
+        let endT = min(duration - 0.02, start + 5.0)
+        let step = 1.0 / 12.0
+        var raw: [StabilizationSample] = [StabilizationSample(t: start, offset: .zero)]
+        var prevImage: CGImage?
+        var accDx = 0.0
+        var accDy = 0.0
+
+        var t = start
+        while t <= endT && Date() < deadline && raw.count < 64 {
+            var actual = CMTime.zero
+            guard let cg = try? gen.copyCGImage(at: CMTime(seconds: t, preferredTimescale: 600), actualTime: &actual) else {
+                t += step
                 continue
             }
-            if let step = translation(from: previous, to: current) {
-                cumulative.dx += step.dx
-                cumulative.dy += step.dy
+            let ts = actual.seconds.isFinite ? actual.seconds : t
+            if let prev = prevImage, let delta = translation(from: prev, to: cg) {
+                // Reject wild single-frame jumps (e.g., golfer walking directly across lens)
+                if abs(delta.dx) < 0.06 && abs(delta.dy) < 0.06 {
+                    accDx = min(max(accDx + delta.dx, -0.22), 0.22)
+                    accDy = min(max(accDy + delta.dy, -0.15), 0.15)
+                }
+                raw.append(StabilizationSample(t: ts, offset: TraceOffset(dx: accDx, dy: accDy, scale: 1.0)))
             }
-            result.append(StabilizationSample(t: min(t, duration), offset: cumulative))
-            previous = current
-            t += 0.12
+            prevImage = cg
+            t += step
         }
-        return result
+        return ShotTracerMath.smoothStabilization(raw, alpha: 0.28)
     }
 
-    /// Returns how far the scene moved, in normalized top-left coordinates.
     static func translation(from previous: CGImage, to current: CGImage) -> TraceOffset? {
-        let request = VNTranslationalImageRegistrationRequest(targetedCGImage: current)
-        let handler = VNImageRequestHandler(cgImage: previous, options: [:])
-        do {
-            try handler.perform([request])
-        } catch {
+        let req = VNTranslationalImageRegistrationRequest(targetedCGImage: previous)
+        let handler = VNImageRequestHandler(cgImage: current, options: [:])
+        guard (try? handler.perform([req])) != nil,
+              let obs = req.results?.first as? VNImageTranslationAlignmentObservation else {
             return nil
         }
-        guard let observation = request.results?.first as? VNImageTranslationAlignmentObservation else { return nil }
-        let tx = Double(observation.alignmentTransform.tx)
-        let ty = Double(observation.alignmentTransform.ty)
-        let w = Double(max(previous.width, 1))
-        let h = Double(max(previous.height, 1))
-        // Vision uses a lower-left origin, so flip dy for top-left normalized coordinates.
-        let dx = tx / w
-        let dy = -ty / h
-        // Reject wild jumps from failed registration (golfer crossing the frame).
-        if abs(dx) > 0.18 || abs(dy) > 0.18 { return nil }
-        return TraceOffset(dx: dx, dy: dy)
+        let w = Double(max(1, current.width))
+        let h = Double(max(1, current.height))
+        let tx = Double(obs.alignmentTransform.tx) / w
+        // Vision alignmentTransform uses bottom-left origin; flip dy for top-left video coordinates.
+        let ty = -Double(obs.alignmentTransform.ty) / h
+        return TraceOffset(dx: tx, dy: ty, scale: 1.0)
     }
 }
