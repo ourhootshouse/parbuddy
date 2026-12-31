@@ -9,9 +9,13 @@ struct GlassesHubView: View {
             FairwayBackground()
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("Glasses")
-                        .font(.system(size: 34, weight: .heavy))
-                        .foregroundStyle(PBTheme.ivory)
+                    HStack {
+                        Text("Glasses")
+                            .font(.system(size: 34, weight: .heavy))
+                            .foregroundStyle(PBTheme.ivory)
+                        Spacer()
+                        AppSettingsButton(session: session)
+                    }
                     hardwareHero
                     GlassesHUDPreviewCard(
                         snapshot: session.previewSnapshot,
@@ -21,6 +25,9 @@ struct GlassesHubView: View {
                     simulateCard
                     pairCard
                     GlassesDiagnosticsLink()
+                        .padding(16)
+                        .pbCard()
+                    ShowIntroAgainButton()
                         .padding(16)
                         .pbCard()
                     if session.permissionDenied {
@@ -110,7 +117,7 @@ struct GlassesHubView: View {
                     }
                 ))
                 .labelsHidden()
-                .tint(PBTheme.emerald)
+                .tint(PBTheme.primaryFill)
             }
             Text("This is a preview mode. It shows the glasses HUD on this iPhone so you can try Cycle Hole, Score Prompt, and Sleep / Wake without hardware. Tapping Pair Meta Ray-Ban Glasses pairs real hardware through the Meta AI app.")
                 .font(.system(size: 13, weight: .medium))
@@ -140,13 +147,29 @@ struct GlassesHubView: View {
                 PBHaptics.tap()
                 session.speakYardage(force: true)
             } label: {
-                Text("Speak yardage")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(PBTheme.ivory)
-                    .frame(maxWidth: .infinity, minHeight: 46)
-                    .background(PBTheme.interactive, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                HStack(spacing: 12) {
+                    Image(systemName: "speaker.wave.2.fill")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(PBTheme.sage)
+                        .frame(width: 28)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Speak yardage")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(PBTheme.ivory)
+                        Text("Hear your distance read aloud")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(PBTheme.sage)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, minHeight: 54)
             }
-            .buttonStyle(PressableButtonStyle())
+            .buttonStyle(PBSecondaryButtonStyle())
+            .accessibilityHint("Reads the hole, par, distance to the center, and score aloud.")
+
         }
         .padding(16)
         .pbCard()

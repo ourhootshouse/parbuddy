@@ -5,7 +5,17 @@ enum PBTheme {
     static let canvas = Color(hex: "090F0D")
     static let card = Color(hex: "131D19")
     static let interactive = Color(hex: "1A2722")
-    static let emerald = Color(hex: "22C55E")
+    /// Readable sage for text, icons, and selected controls on dark surfaces.
+    static let sage = Color(hex: "9BC2A7")
+    static let emerald = sage
+    static let fairwayGreen = Color(hex: "468F64")
+    /// Deep fairway fill for primary and selected controls.
+    static let primaryFill = Color(hex: "347553")
+    static let primaryPressed = Color(hex: "285C41")
+    static let onPrimary = Color(hex: "F5F3EA")
+    static let secondaryFill = Color(hex: "1E352A")
+    static let secondaryBorder = Color(hex: "466B54")
+    static let destructive = Color(hex: "B43E3E")
     static let amber = Color(hex: "FACC15")
     static let coral = Color(hex: "F87171")
     static let ivory = Color(hex: "F8FAFC")
@@ -14,7 +24,8 @@ enum PBTheme {
 
     static let slate = canvas
     static let fairway = Color(hex: "0C1612")
-    static let backGreen = emerald
+    /// Glasses HUD yardages remain high-visibility for outdoor use.
+    static let backGreen = Color(hex: "22C55E")
     static let centerYellow = amber
     static let frontRed = coral
     static let overlay = Color.black.opacity(0.62)
@@ -110,7 +121,7 @@ struct FairwayBackground: View {
         ZStack {
             PBTheme.canvas
             RadialGradient(
-                colors: [PBTheme.emerald.opacity(0.22), PBTheme.emerald.opacity(0.04), .clear],
+                colors: [PBTheme.fairwayGreen.opacity(0.16), PBTheme.fairwayGreen.opacity(0.03), .clear],
                 center: .top,
                 startRadius: 20,
                 endRadius: 420
@@ -151,5 +162,39 @@ struct PressableButtonStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .opacity(configuration.isPressed ? 0.92 : 1)
             .animation(.spring(response: 0.28, dampingFraction: 0.78), value: configuration.isPressed)
+    }
+}
+
+struct PBPrimaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(PBTheme.onPrimary)
+            .background(
+                configuration.isPressed ? PBTheme.primaryPressed : PBTheme.primaryFill,
+                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+            )
+            .opacity(isEnabled ? 1 : 0.5)
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+    }
+}
+
+struct PBSecondaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(PBTheme.onPrimary)
+            .background(
+                configuration.isPressed ? PBTheme.primaryPressed : PBTheme.secondaryFill,
+                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(PBTheme.secondaryBorder, lineWidth: 1)
+            )
+            .opacity(isEnabled ? 1 : 0.5)
     }
 }

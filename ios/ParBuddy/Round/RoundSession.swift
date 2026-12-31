@@ -15,6 +15,8 @@ final class RoundSession: ObservableObject {
     @Published var glassesStatus = "Glasses idle"
     @Published var hudSleeping = false
     @Published var lastError: String?
+    @Published var deletionError: String?
+    private var deletedClipIDs = Set<UUID>()
     @Published var permissionDenied = false
     @Published var waypoint: LatLon?
     @Published var waypointMoved = false
@@ -227,6 +229,40 @@ final class RoundSession: ObservableObject {
         waypointMoved = false
         location.stop()
         applyIdleTimer()
+    }
+
+    @discardableResult
+    func deleteHistory(ids: Set<UUID>) -> Bool {
+        guard !ids.isEmpty else { return true }
+        return performHistoryDeletion(ids: ids)
+    }
+
+    @discardableResult
+    func deleteAllHistory() -> Bool {
+        performHistoryDeletion(ids: nil)
+    }
+
+    private func performHistoryDeletion(ids: Set<UUID>?) -> Bool {
+        let before = store.loadRounds()
+        let deleting = before.filter { ids?.contains($0.id) ?? true }
+        defer { history = store.loadRounds() }
+        store.retryPendingDeletionCleanup()
+        do {
+            let remaining = try store.deleteHistory(ids: ids, activeRound: round)
+            let remainingIDs = Set(remaining.map { $0.id })
+            for saved in deleting where !remainingIDs.contains(saved.id) {
+                deletedClipIDs.formUnion(saved.clips.map { $0.id })
+            }
+            deletionError = nil
+            return true
+        } catch {
+            let remainingIDs = Set(store.loadRounds().map { $0.id })
+            for saved in deleting where !remainingIDs.contains(saved.id) {
+                deletedClipIDs.formUnion(saved.clips.map { $0.id })
+            }
+            deletionError = error.localizedDescription
+            return false
+        }
     }
 
     func setHole(_ number: Int) {
@@ -620,12 +656,21 @@ final class RoundSession: ObservableObject {
     }
 
     func attachTracer(clip: ShotClip, fileName: String) {
+        if deletedClipIDs.contains(clip.id) {
+            cleanupDeletedClipExport(clip: clip, fileName: fileName)
+            return
+        }
         guard var round else { return }
         if let idx = round.clips.firstIndex(where: { $0.id == clip.id }) {
             round.clips[idx].tracerFileName = fileName
             self.round = round
             persist()
         }
+    }
+
+    func cleanupDeletedClipExport(clip: ShotClip, fileName: String) {
+        guard deletedClipIDs.contains(clip.id) else { return }
+        store.removeUnreferencedMedia(fileName, activeRound: round)
     }
 
     func handleOpenURL(_ url: URL) async {

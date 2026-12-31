@@ -93,7 +93,7 @@ struct ActiveRoundView: View {
 
     private var yardageModule: some View {
         VStack(alignment: .leading, spacing: 6) {
-            yardageRow(symbol: "▲", label: "Back", value: session.yardage.back, color: PBTheme.emerald, hero: false)
+            yardageRow(symbol: "▲", label: "Back", value: session.yardage.back, color: PBTheme.backGreen, hero: false)
             yardageRow(symbol: "●", label: "Center", value: session.yardage.center, color: PBTheme.amber, hero: true)
             yardageRow(symbol: "▼", label: "Front", value: session.yardage.front, color: PBTheme.coral, hero: false)
         }
@@ -136,10 +136,10 @@ struct ActiveRoundView: View {
             } label: {
                 Text("+ Score")
                     .font(.system(size: 16, weight: .heavy))
-                    .foregroundStyle(PBTheme.canvas)
+                    .foregroundStyle(PBTheme.onPrimary)
                     .padding(.horizontal, 16)
                     .frame(minHeight: 44)
-                    .background(PBTheme.emerald, in: Capsule())
+                    .background(PBTheme.primaryFill, in: Capsule())
             }
             .buttonStyle(PressableButtonStyle())
         }
@@ -343,9 +343,9 @@ struct ScoreEntrySheet: View {
         } label: {
             Text(title)
                 .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(selected ? PBTheme.canvas : PBTheme.ivory)
+                .foregroundStyle(selected ? PBTheme.onPrimary : PBTheme.ivory)
                 .frame(maxWidth: .infinity, minHeight: 40)
-                .background(selected ? PBTheme.emerald : PBTheme.interactive, in: Capsule())
+                .background(selected ? PBTheme.primaryFill : PBTheme.interactive, in: Capsule())
         }
         .buttonStyle(.plain)
     }

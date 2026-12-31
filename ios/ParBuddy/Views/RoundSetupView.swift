@@ -178,7 +178,7 @@ struct RoundSetupView: View {
             SettingsRow(icon: "sun.max.fill", title: "Keep Screen On") {
                 Toggle("", isOn: $keepScreenOn)
                     .labelsHidden()
-                    .tint(PBTheme.emerald)
+                    .tint(PBTheme.primaryFill)
             }
             VStack(alignment: .leading, spacing: 8) {
                 SettingsRow(icon: "eyeglasses", title: "Glasses HUD Mode") {
@@ -193,10 +193,14 @@ struct RoundSetupView: View {
             SettingsRow(icon: "speaker.wave.2.fill", title: "Voice Yardage") {
                 Toggle("", isOn: $voiceAnnouncements)
                     .labelsHidden()
-                    .tint(PBTheme.emerald)
+                    .tint(PBTheme.primaryFill)
             }
             Divider()
             GlassesDiagnosticsLink()
+            Divider()
+            ShowIntroAgainButton()
+            Divider()
+            DeleteAllHistoryButton(session: session)
         }
         .padding(16)
         .pbCard()
@@ -251,7 +255,7 @@ struct RoundSetupView: View {
 
     private func toggleRow(_ title: String, isOn: Binding<Bool>) -> some View {
         Toggle(title, isOn: isOn)
-            .tint(PBTheme.emerald)
+            .tint(PBTheme.primaryFill)
             .foregroundStyle(PBTheme.ivory)
             .frame(minHeight: 44)
     }
