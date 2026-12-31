@@ -14,6 +14,7 @@ struct RoundSetupView: View {
     @State private var trackPenalties = false
     @State private var unit: DistanceUnit = .yards
     @State private var keepScreenOn = true
+    @State private var shareLiveWithFriends = true
     @State private var glassesMode: GlassesHUDMode = .simulated
     @State private var voiceAnnouncements = true
 
