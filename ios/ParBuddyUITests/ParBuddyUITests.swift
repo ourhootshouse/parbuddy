@@ -116,10 +116,14 @@ final class ParBuddyUITests: XCTestCase {
             sleep(2)
         }
         snap("09_shot_clip_tracer")
-        for _ in 0..<2 {
-            let done = app.buttons["Done"]
-            if done.waitForExistence(timeout: 2) { done.tap() }
+        let tracerDone = app.buttons["shotTracer.done"]
+        if tracerDone.waitForExistence(timeout: 3) {
+            tracerDone.tap()
         }
+        let galleryDone = app.buttons["shotGallery.done"]
+        XCTAssertTrue(galleryDone.waitForExistence(timeout: 4), "Shot clips gallery should still be open after closing the tracer")
+        galleryDone.tap()
+        XCTAssertTrue(app.buttons["round.overflowMenu"].waitForExistence(timeout: 5), "Closing shot clips should return to the round")
 
         // Overflow menu -> Send logs now
         let menuBtn = app.buttons["round.overflowMenu"]
@@ -138,12 +142,27 @@ final class ParBuddyUITests: XCTestCase {
         let confirmEnd = app.sheets.buttons["End Round"].exists ? app.sheets.buttons["End Round"] : app.buttons["End Round"].firstMatch
         if confirmEnd.waitForExistence(timeout: 4) { confirmEnd.tap() }
 
-        // History tab & verify finished round appears
+        // History tab, then delete the finished round
         let historyTab = app.tabBars.buttons["History"]
         XCTAssertTrue(historyTab.waitForExistence(timeout: 10), "Ending round should return to TabView")
         historyTab.tap()
-        sleep(1)
+        let saved = app.staticTexts["Pebble Beach Golf Links"].firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 6), "Finished round should appear in History")
         snap("15_history_delete")
+        let edit = app.buttons["Edit"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 4), "History Edit button should exist")
+        edit.tap()
+        let selectAll = app.buttons["Select all"]
+        XCTAssertTrue(selectAll.waitForExistence(timeout: 4), "Select all should exist in edit mode")
+        selectAll.tap()
+        let deleteSelected = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Delete'")).firstMatch
+        XCTAssertTrue(deleteSelected.waitForExistence(timeout: 4), "Delete selected button should exist")
+        deleteSelected.tap()
+        let confirm = app.alerts.buttons["Delete"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 4), "Delete confirmation should appear")
+        confirm.tap()
+        XCTAssertTrue(app.staticTexts["No rounds yet"].waitForExistence(timeout: 6), "History should be empty after deleting the round")
+        snap("16_history_after_delete")
     }
 
     func test03_OnCourseSimulatedLocationRound() {
@@ -230,8 +249,46 @@ final class ParBuddyUITests: XCTestCase {
         XCTAssertTrue(pebble.waitForExistence(timeout: 5))
         pebble.tap()
         XCTAssertTrue(app.buttons["Start Round"].waitForExistence(timeout: 6))
-        app.swipeUp()
-        sleep(1)
+        let groupToggle = app.switches["Play as a group"]
+        for _ in 0..<4 {
+            if groupToggle.exists && groupToggle.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(groupToggle.waitForExistence(timeout: 5), "Play as a group toggle should exist")
+        groupToggle.tap()
+        let guest = app.textFields["Guest name"]
+        XCTAssertTrue(guest.waitForExistence(timeout: 5), "Guest name field should appear when group play is on")
+        guest.tap()
+        guest.typeText("Alex")
+        app.buttons["Add Guest"].tap()
+        XCTAssertTrue(app.staticTexts["Alex"].waitForExistence(timeout: 4), "Guest Alex should be added")
+        let skins = app.switches["Skins"]
+        if skins.waitForExistence(timeout: 3) {
+            skins.tap()
+        } else {
+            XCTFail("Skins side-game toggle should exist")
+        }
         snap("12_group_play_setup")
+
+        app.buttons["Start Round"].tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Hole 1'")).firstMatch.waitForExistence(timeout: 10))
+        let groupDock = app.buttons["Group"]
+        XCTAssertTrue(groupDock.waitForExistence(timeout: 6), "Group button should appear during a group round")
+        groupDock.tap()
+        XCTAssertTrue(app.buttons["Settle"].waitForExistence(timeout: 6), "Group sheet should show Settle")
+
+        // Score Me at par and Alex one over so skins has a winner.
+        let pluses = app.buttons.matching(identifier: "group.stepper.plus")
+        XCTAssertTrue(pluses.element(boundBy: 1).waitForExistence(timeout: 5), "Each player should have a plus stepper")
+        XCTAssertGreaterThanOrEqual(pluses.count, 2, "Each player should have a plus stepper")
+        pluses.element(boundBy: 0).tap()
+        pluses.element(boundBy: 1).tap()
+        pluses.element(boundBy: 1).tap()
+
+        app.buttons["Settle"].tap()
+        sleep(1)
+        snap("17_group_settlement")
+        let settlementVisible = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'owes' OR label CONTAINS[c] 'square' OR label CONTAINS[c] 'Skins' OR label CONTAINS[c] 'Settle'")).firstMatch
+        XCTAssertTrue(settlementVisible.waitForExistence(timeout: 5), "Settlement view should show the side-game result")
     }
 }
