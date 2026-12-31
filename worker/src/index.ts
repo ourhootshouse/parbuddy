@@ -38,7 +38,7 @@ function edgeCache(): Cache | null {
 
 function courseCacheKey(url: URL): Request {
   const key = new URL(url.toString());
-  key.searchParams.set("__parbuddy_cache", "2");
+  key.searchParams.set("__parbuddy_cache", "3");
   return new Request(key.toString(), { method: "GET" });
 }
 

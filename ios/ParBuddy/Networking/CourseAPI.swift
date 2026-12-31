@@ -50,7 +50,7 @@ struct CourseAPI {
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw CourseAPIError.badResponse
         }
-        return try JSONDecoder().decode(CourseResponse.self, from: data).course
+        return try JSONDecoder().decode(CourseResponse.self, from: data).course.normalizedTees()
     }
 
     func bundledSummaries(matching query: String) -> [CourseSummary] {
@@ -68,7 +68,7 @@ struct CourseAPI {
     }
 
     func bundledCourse(id: String) -> CourseDetail? {
-        bundledCourses().first(where: { $0.id == id })
+        bundledCourses().first(where: { $0.id == id })?.normalizedTees()
     }
 
     private func bundledCourses() -> [CourseDetail] {

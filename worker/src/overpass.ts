@@ -1,4 +1,4 @@
-import type { CourseDetail, CourseSummary, HoleGeometry, LatLon } from "./types";
+import type { CourseDetail, CourseSummary, HoleGeometry, LatLon, TeeSet } from "./types";
 
 const ENDPOINTS = [
   "https://overpass.openstreetmap.fr/api/interpreter",
@@ -194,10 +194,12 @@ out geom tags center;`;
     const nearestTee = nearest(teePt, tees) ?? teePt;
     const pin = nearest(nearestGreen, pins) ?? nearestGreen;
     const par = Number(way.tags?.par ?? 4) || 4;
+    const teeYards = parseTeeDistances(way.tags);
     holes.push({
       number,
       par,
       tee: nearestTee,
+      ...(Object.keys(teeYards).length ? { teeYards } : {}),
       green: {
         front: offsetAlong(nearestTee, pin, -12),
         center: pin,
@@ -208,6 +210,7 @@ out geom tags center;`;
 
   if (holes.length < 9) return null;
   holes.sort((a, b) => a.number - b.number);
+  const teeSets = teesFromScorecard(holes);
   return {
     id: courseId,
     name: courseEl.tags?.name ?? "Golf course",
@@ -215,12 +218,86 @@ out geom tags center;`;
     location: loc,
     source: "osm",
     holeCount: holes.length,
-    tees: [
-      { id: "blue", name: "Blue" },
-      { id: "white", name: "White" },
-    ],
+    tees: teeSets,
     holes,
   };
+}
+
+/**
+ * OpenStreetMap golf=hole ways sometimes carry scorecard distances per tee as
+ * dist:<tee>="378 yd" (or metres). See https://wiki.openstreetmap.org/wiki/Key:dist
+ * and taginfo for dist:blue / dist:white. golf=tee nodes rarely carry a colour, so
+ * these tags are the usable free source of per-tee yardages.
+ */
+export function parseTeeDistances(tags: Record<string, string> | undefined): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!tags) return out;
+  for (const [key, raw] of Object.entries(tags)) {
+    const m = /^dist:(.+)$/.exec(key);
+    if (!m) continue;
+    const tee = m[1].trim().toLowerCase();
+    if (!tee || tee === "meters" || tee === "yards") continue;
+    const yards = parseDistanceYards(raw);
+    if (yards) out[tee] = yards;
+  }
+  return out;
+}
+
+function parseDistanceYards(raw: string): number | null {
+  const m = /^\s*(\d+(?:\.\d+)?)\s*(yd|yds|yard|yards|m|meter|meters|metre|metres)?\s*$/i.exec(raw ?? "");
+  if (!m) return null;
+  const value = Number(m[1]);
+  if (!Number.isFinite(value) || value <= 0 || value > 1200) return null;
+  const unit = (m[2] ?? "yd").toLowerCase();
+  const yards = unit.startsWith("m") ? value / 0.9144 : value;
+  return Math.round(yards);
+}
+
+function titleCase(id: string): string {
+  return id
+    .split(/[_\s-]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
+/**
+ * Build the tee list from per-hole scorecard tags. A tee is only listed when it has a
+ * yardage on every hole, so its total is real. Holes without tags lose nothing.
+ * When no usable per-tee data exists, expose one "Course" tee whose yardage is the
+ * mapped tee-to-green distance, instead of inventing Blue/White tees that would all
+ * show the same total.
+ */
+export function teesFromScorecard(holes: HoleGeometry[]): TeeSet[] {
+  const counts = new Map<string, number>();
+  const totals = new Map<string, number>();
+  for (const hole of holes) {
+    for (const [tee, yards] of Object.entries(hole.teeYards ?? {})) {
+      counts.set(tee, (counts.get(tee) ?? 0) + 1);
+      totals.set(tee, (totals.get(tee) ?? 0) + yards);
+    }
+  }
+  const complete = [...counts.entries()]
+    .filter(([, count]) => count === holes.length)
+    .map(([tee]) => tee)
+    .sort((a, b) => (totals.get(b) ?? 0) - (totals.get(a) ?? 0));
+  if (complete.length === 0) {
+    for (const hole of holes) {
+      delete hole.teeYards;
+      if (!hole.yards) {
+        const measured = Math.round(haversineMeters(hole.tee, hole.green.center) / 0.9144);
+        if (measured > 0) hole.yards = measured;
+      }
+    }
+    return [{ id: "course", name: "Course" }];
+  }
+  for (const hole of holes) {
+    const filtered: Record<string, number> = {};
+    for (const tee of complete) filtered[tee] = hole.teeYards![tee];
+    hole.teeYards = filtered;
+    hole.yards = filtered[complete[0]];
+  }
+  return complete.map((tee) => ({ id: tee, name: titleCase(tee) }));
 }
 
 function nearest(target: LatLon, elements: OsmElement[]): LatLon | null {

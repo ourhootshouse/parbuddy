@@ -15,6 +15,9 @@ export interface HoleGeometry {
   yards?: number;
   tee: LatLon;
   green: GreenPoints;
+  teeBoxes?: Record<string, LatLon>;
+  /** Scorecard yardage per tee id (e.g. from OSM dist:<tee> tags or bundled scorecards). */
+  teeYards?: Record<string, number>;
 }
 
 export interface TeeSet {

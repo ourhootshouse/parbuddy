@@ -105,10 +105,9 @@ export async function getGolfKitCourse(key: string, courseId: string): Promise<C
     location: { lat, lon },
     source: "golfkit",
     holeCount: holes.length,
-    tees: [
-      { id: "blue", name: "Blue" },
-      { id: "white", name: "White" },
-    ],
+    // GolfKit hole data carries a single yardage, so expose one "Course" tee
+    // rather than Blue/White tees that would both show the same total.
+    tees: [{ id: "course", name: "Course" }],
     holes,
   };
 }

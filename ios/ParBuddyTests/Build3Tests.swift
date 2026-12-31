@@ -133,9 +133,11 @@ final class Build3Tests: XCTestCase {
         XCTAssertTrue(preview.isTeePreview)
         XCTAssertFalse(preview.isStale)
         XCTAssertEqual(preview.warning, "Off course · Tee preview")
-        XCTAssertEqual(preview.center, GeoMath.yards(from: hole.tee, to: hole.green.center))
-        XCTAssertEqual(preview.front, GeoMath.yards(from: hole.tee, to: hole.green.front))
-        XCTAssertEqual(preview.back, GeoMath.yards(from: hole.tee, to: hole.green.back))
+        // Tee preview center follows the hole's scorecard yardage (380) for the selected tee.
+        let shift = 380 - GeoMath.yards(from: hole.tee, to: hole.green.center)
+        XCTAssertEqual(preview.center, 380)
+        XCTAssertEqual(preview.front, GeoMath.yards(from: hole.tee, to: hole.green.front) + shift)
+        XCTAssertEqual(preview.back, GeoMath.yards(from: hole.tee, to: hole.green.back) + shift)
         XCTAssertLessThan(preview.center ?? 0, 900)
         XCTAssertNotEqual(preview.center, homeYards)
     }
