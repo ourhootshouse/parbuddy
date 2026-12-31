@@ -58,7 +58,7 @@ enum DiagnosticsUploadPolicy {
     /// Classifies a diagnostics log line into an automatic upload trigger, if any.
     static func trigger(for message: String) -> DiagnosticsUploadReason? {
         let lower = message.lowercased()
-        if lower.contains("input"), lower.contains("fail") || lower.contains("error") || lower.contains("unavailable") {
+        if lower.contains("input"), lower.contains("fail") || lower.contains("error") || lower.contains("unavailable") || lower.contains("returned nil") {
             return .inputAttachFailed
         }
         if lower.hasPrefix("device session state:") { return .sessionStateChanged }
@@ -200,6 +200,7 @@ final class DiagnosticsUploader: ObservableObject {
             try? await Task.sleep(nanoseconds: UInt64(DiagnosticsUploadPolicy.debounceInterval * 1_000_000_000))
             guard !Task.isCancelled, let self, let reason = self.pendingReason else { return }
             self.pendingReason = nil
+            self.debounceTask = nil
             _ = await self.upload(reason: reason, note: nil)
         }
     }
@@ -238,8 +239,7 @@ final class DiagnosticsUploader: ObservableObject {
             if let token = KeychainTokenStore.load() {
                 request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             }
-            let encoder = JSONEncoder()
-            request.httpBody = try encoder.encode(payload)
+            request.httpBody = try Self.encodeBounded(payload)
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else { throw DiagnosticsUploadError.badResponse }
             guard (200..<300).contains(http.statusCode) else { throw DiagnosticsUploadError.http(http.statusCode) }
@@ -284,6 +284,25 @@ final class DiagnosticsUploader: ObservableObject {
                 DiagnosticsUploadPayload.Event(at: PairingDiagnosticsFormat.timestamp($0.date), message: scrub($0.message))
             }
         )
+    }
+}
+
+extension DiagnosticsUploader {
+    /// Keep the newest events and stay below the Worker's 64 KB request limit.
+    static func encodeBounded(_ original: DiagnosticsUploadPayload) throws -> Data {
+        var payload = original
+        payload.events = payload.events.map {
+            DiagnosticsUploadPayload.Event(at: $0.at, message: String($0.message.prefix(1000)))
+        }
+        payload.lastFailure = payload.lastFailure.map { String($0.prefix(1000)) }
+        payload.note = payload.note.map { String($0.prefix(2000)) }
+        let encoder = JSONEncoder()
+        var data = try encoder.encode(payload)
+        while data.count > 60 * 1024 && !payload.events.isEmpty {
+            payload.events.removeFirst(max(1, payload.events.count / 8))
+            data = try encoder.encode(payload)
+        }
+        return data
     }
 }
 

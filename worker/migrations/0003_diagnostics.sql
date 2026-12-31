@@ -21,3 +21,9 @@ CREATE TABLE IF NOT EXISTS diagnostics_reports (
 CREATE INDEX IF NOT EXISTS idx_diagnostics_received ON diagnostics_reports(received_at);
 CREATE INDEX IF NOT EXISTS idx_diagnostics_install ON diagnostics_reports(install_id, received_at);
 CREATE INDEX IF NOT EXISTS idx_diagnostics_handle ON diagnostics_reports(handle, received_at);
+
+CREATE TRIGGER IF NOT EXISTS delete_user_diagnostics
+BEFORE DELETE ON users
+BEGIN
+  DELETE FROM diagnostics_reports WHERE user_id = OLD.id;
+END;
