@@ -60,6 +60,13 @@ final class DATGlassesBridge: GlassesBridging {
     private var donStates: [DeviceIdentifier: DonState] = [:]
     private var donListenersRegistered = false
     private var sessionTask: Task<Void, Never>?
+    /// True from createSession until the session reaches started or fails.
+    private var sessionStartInFlight = false
+    private var reconnectPolicy = GlassesSessionReconnectPolicy()
+    private var reconnectTask: Task<Void, Never>?
+    private var inputsActiveSince: Date?
+    private var lastPerformedAction: GlassesInputAction?
+    private var lastPerformedAt: Date?
     private let recorder = ShotClipRecorder()
     private var recording = false
     private var diagnosticTask: Task<Void, Never>?
@@ -211,6 +218,7 @@ final class DATGlassesBridge: GlassesBridging {
 
     func connect() async {
         diag.log("Connect requested; registration=\(Wearables.shared.registrationState)")
+        reconnectPolicy.userRequestedConnect()
         do {
             if Wearables.shared.registrationState != .registered {
                 isConnected = false
@@ -267,7 +275,7 @@ final class DATGlassesBridge: GlassesBridging {
 
     func sendHUD(_ snapshot: HUDSnapshot) async {
         if display == nil {
-            try? await startSession()
+            guard await startSessionIfAllowed(automatic: true) else { return }
         }
         guard display != nil else {
             statusText = "Glasses connected"
@@ -279,7 +287,7 @@ final class DATGlassesBridge: GlassesBridging {
 
     func sendScorePrompt(hole: Int, par: Int, strokes: Int) async {
         if display == nil {
-            try? await startSession()
+            guard await startSessionIfAllowed(automatic: true) else { return }
         }
         guard display != nil else {
             statusText = "Score H\(hole) · \(strokes)"
@@ -328,8 +336,17 @@ final class DATGlassesBridge: GlassesBridging {
             }
             return
         }
-        desiredContent = .cleared
-        scheduleDisplaySend(reason: "sleep")
+        // Don't blank the glasses. A cleared display is no longer "interactive display
+        // content", and Meta then reserves temple taps as session controls (a tap pauses
+        // or resumes the session, tap-and-hold stops it). Corey's logs show the session
+        // ending a few seconds after most "HUD cleared for sleep" events. Leaving the last
+        // HUD frame up keeps the display interactive and avoids the on/off flicker.
+        if shownContent == .cleared, let last = lastVisibleContent {
+            desiredContent = last
+            scheduleDisplaySend(reason: "sleep: restore last HUD")
+        } else {
+            diag.log("Glasses display: keeping the last HUD frame instead of clearing it for sleep")
+        }
     }
 
     /// Coalesces bursts of HUD updates and spaces sends at least `minimumSendInterval` apart.
@@ -562,12 +579,38 @@ final class DATGlassesBridge: GlassesBridging {
         _ = try await recorder.finish()
     }
 
+    private var scorePromptShowing: Bool {
+        if case .hud(let snapshot, _) = desiredContent { return snapshot.scorePromptHole != nil }
+        return false
+    }
+
     private func handleInput(_ event: InputEvent) {
         inputEventCount += 1
         inputsRetryPolicy.recordActive()
         let input = GlassesInput(event)
-        let action = inputMapper.action(for: input)
-        diag.log("Glasses input #\(inputEventCount): \(input.logDescription) → \(action.logDescription)")
+        var action = inputMapper.action(for: input)
+        let now = Date()
+        var note = ""
+        if action != .none {
+            if GlassesInputGuard.isSettling(inputsActiveSince: inputsActiveSince, now: now) {
+                note = " [ignored: within 1.5s of inputs starting]"
+                action = .none
+            } else if GlassesInputGuard.isDuplicate(action: action, lastAction: lastPerformedAction, lastAt: lastPerformedAt, now: now) {
+                note = " [ignored: repeated too quickly]"
+                action = .none
+            } else if action == .scoreConfirm, !scorePromptShowing,
+                      case .select(let source) = input,
+                      !GlassesInputGuard.selectMayOpenScoreEntry(source: InputSourceKind(source)) {
+                note = " [ignored: only the action button or a touchpad double-tap opens score entry]"
+                action = .none
+            }
+        }
+        // Raw event with its source and type, plus what the app did with it.
+        diag.log("Glasses input #\(inputEventCount): raw \(Self.rawDescription(event)) | \(input.logDescription) → \(action.logDescription)\(note)")
+        if action != .none {
+            lastPerformedAction = action
+            lastPerformedAt = now
+        }
         // Meta sends a SHORT_PRESS right before a DOUBLE_PRESS on the capture button.
         // Hold the short press briefly so a double-press starts voice instead of a clip.
         if case .capture(.shortPress, _) = input {
@@ -586,6 +629,27 @@ final class DATGlassesBridge: GlassesBridging {
             diag.log("Glasses input: dropped the short press that preceded the double-press")
         }
         perform(action)
+    }
+
+    private static func rawDescription(_ event: InputEvent) -> String {
+        let base: String
+        switch event {
+        case .nav(let direction, let source, _):
+            base = "nav \(direction) source=\(source)"
+        case .select(let source, _):
+            base = "select source=\(source)"
+        case .back(let source, _):
+            base = "back source=\(source)"
+        case .button(let type, let source, _):
+            base = "button \(type) source=\(source)"
+        case .capture(let press, let source, _):
+            base = "capture \(press) source=\(source)"
+        case .drag(let action, let x, let y, let dx, let dy, let source, _):
+            base = "drag \(action) x=\(x) y=\(y) dx=\(dx) dy=\(dy) source=\(source)"
+        @unknown default:
+            base = "unknown source=\(event.source)"
+        }
+        return "\(base) t=\(event.timestampMs)"
     }
 
     private func perform(_ action: GlassesInputAction) {
@@ -620,7 +684,47 @@ final class DATGlassesBridge: GlassesBridging {
         }
     }
 
+    /// Automatic callers (HUD updates) respect the reconnect backoff and never start a
+    /// second session while one is starting or alive. Returns true when a display exists.
+    private func startSessionIfAllowed(automatic: Bool) async -> Bool {
+        if let session, session.state != .stopped, display != nil { return true }
+        if sessionStartInFlight {
+            diag.log("Glasses session: start already in progress; not starting another")
+            return display != nil
+        }
+        if automatic, !reconnectPolicy.allowsAutomaticStart(now: Date()) {
+            scheduleReconnect()
+            return false
+        }
+        try? await startSession()
+        return display != nil
+    }
+
+    /// Restarts the session once the backoff has passed, instead of on the next HUD update.
+    private func scheduleReconnect() {
+        guard reconnectTask == nil else { return }
+        let delay = reconnectPolicy.automaticRetryDelay(now: Date())
+        guard delay > 0 else { return }
+        reconnectTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard let self else { return }
+            self.reconnectTask = nil
+            guard !Task.isCancelled else { return }
+            if let session = self.session, session.state != .stopped { return }
+            guard self.isAnyGlassesDonned else {
+                self.diag.log("Glasses session: not restarting while the glasses are off")
+                return
+            }
+            self.diag.log("Glasses session: restarting after backoff (drop \(self.reconnectPolicy.consecutiveDrops))")
+            _ = await self.startSessionIfAllowed(automatic: true)
+        }
+    }
+
     private func startSession() async throws {
+        if sessionStartInFlight {
+            diag.log("Glasses session: start already in progress; not starting another")
+            return
+        }
         if let existing = session {
             if existing.state != .stopped {
                 // The session is alive; make sure inputs are attached (they can drop after a doff or resume).
@@ -635,6 +739,8 @@ final class DATGlassesBridge: GlassesBridging {
             diag.log("Previous glasses session is stopped; creating a new one")
             clearSessionState()
         }
+        sessionStartInFlight = true
+        defer { sessionStartInFlight = false }
         let wearables = Wearables.shared
         let selector = AutoDeviceSelector(wearables: wearables)
         diag.log("Starting glasses session; devices=\(wearables.devices.count)")
@@ -672,6 +778,7 @@ final class DATGlassesBridge: GlassesBridging {
                 switch state {
                 case .started:
                     self.isConnected = true
+                    self.reconnectPolicy.sessionStarted(now: Date())
                     let resumed = self.sessionPaused
                     self.sessionPaused = false
                     await self.attachCapabilities(on: created, restartInputs: resumed)
@@ -685,6 +792,9 @@ final class DATGlassesBridge: GlassesBridging {
                     self.diag.log("Glasses session stopped; inputs detached")
                     if self.session === created {
                         self.clearSessionState()
+                        self.reconnectPolicy.sessionEndedByDevice(now: Date())
+                        self.diag.log("Glasses session: waiting \(Int(self.reconnectPolicy.automaticRetryDelay(now: Date()).rounded()))s before restarting (backoff)")
+                        self.scheduleReconnect()
                     }
                 default:
                     break
@@ -784,7 +894,10 @@ final class DATGlassesBridge: GlassesBridging {
                     self.diag.log("Glasses inputs state: \(state)")
                     self.diag.setInputsStatus("Attached; state \(state); events received \(self.inputEventCount)")
                     if state == .active {
+                        self.inputsActiveSince = Date()
                         self.inputsRetryPolicy.recordActive()
+                    } else if state == .inactive || state == .deactivating {
+                        self.inputsActiveSince = nil
                         if self.inputsPermissionDenied {
                             self.inputsPermissionDenied = false
                             self.diag.setInputsPermissionDenied(false)
@@ -841,6 +954,7 @@ final class DATGlassesBridge: GlassesBridging {
     }
 
     private func detachInputs(reason: String) {
+        inputsActiveSince = nil
         inputsGeneration += 1
         inputTask?.cancel()
         inputTask = nil
