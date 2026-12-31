@@ -1,7 +1,7 @@
 import { demoSummaries, findDemoCourse, searchDemoCourses, toSummary } from "./demo";
 import { getGolfKitCourse, searchGolfKit } from "./golfkit";
 import { getOsmCourse, searchOsmCourses } from "./overpass";
-import { dataDeletionPage, homePage, privacyPage, termsPage } from "./pages";
+import { dataDeletionPage, homePage, mwdatCallbackPage, privacyPage, termsPage } from "./pages";
 import { clientKey, rateLimit } from "./rateLimit";
 import type { CourseDetail, CourseSummary, Env } from "./types";
 import { looksLikeGpsBreadcrumb, parseOptionalCoord, sanitizeCourseId, sanitizeQuery } from "./validate";
@@ -158,6 +158,27 @@ export default {
       });
     }
 
+    // Apple fetches the AASA file directly; serve it before any method/rate-limit handling, with no redirect.
+    if (url.pathname === "/.well-known/apple-app-site-association" || url.pathname === "/apple-app-site-association") {
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return json({ error: "method_not_allowed" }, 405);
+      }
+      const body = JSON.stringify({
+        applinks: {
+          details: [
+            {
+              appIDs: ["35D764JJVH.com.ourhootshouse.parbuddy"],
+              components: [{ "/": "/mwdat/*", comment: "Meta Wearables Device Access Toolkit callbacks" }],
+            },
+          ],
+        },
+      });
+      return new Response(request.method === "HEAD" ? null : body, {
+        status: 200,
+        headers: { "content-type": "application/json", "cache-control": "public, max-age=3600" },
+      });
+    }
+
     if (request.method !== "GET") {
       let body: unknown = null;
       try {
@@ -176,6 +197,7 @@ export default {
     if (url.pathname === "/terms") return html(termsPage());
     if (url.pathname === "/data-deletion") return html(dataDeletionPage());
     if (url.pathname === "/health") return json({ ok: true, service: "parbuddy" });
+    if (url.pathname === "/mwdat/callback" || url.pathname.startsWith("/mwdat/")) return html(mwdatCallbackPage());
 
     const limited = rateLimit(clientKey(request));
     if (!limited.ok) {

@@ -45,6 +45,24 @@ describe("worker routes", () => {
     }
   });
 
+  it("serves the Apple App Site Association file as JSON without redirect", async () => {
+    for (const path of ["/.well-known/apple-app-site-association", "/apple-app-site-association"]) {
+      const res = await worker.fetch(req(path), env);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-type")).toBe("application/json");
+      const body = (await res.json()) as { applinks: { details: { appIDs: string[]; components: Record<string, string>[] }[] } };
+      expect(body.applinks.details[0].appIDs).toContain("35D764JJVH.com.ourhootshouse.parbuddy");
+      expect(body.applinks.details[0].components.some((c) => c["/"] === "/mwdat/*")).toBe(true);
+    }
+  });
+
+  it("serves the Meta callback fallback page", async () => {
+    const res = await worker.fetch(req("/mwdat/callback?metaWearablesAction=register"), env);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/html");
+    expect((await res.text()).toLowerCase()).toContain("open parbuddy");
+  });
+
   it("lists demo courses with no API key", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("nope", { status: 503 })));
     const res = await worker.fetch(req("/v1/courses?q=Pebble"), env);

@@ -71,3 +71,12 @@ export function dataDeletionPage(): string {
      <p>To remove glasses registration, unregister ParBuddy in the Meta AI app.</p>`,
   );
 }
+
+export function mwdatCallbackPage(): string {
+  return page(
+    "Open ParBuddy",
+    `<p>This link returns you to ParBuddy after pairing or approving permissions in the Meta AI app.</p>
+     <p>If ParBuddy did not open automatically, open ParBuddy on your iPhone and try pairing again.</p>
+     <p><a href="parbuddy://">Open ParBuddy</a></p>`,
+  );
+}
