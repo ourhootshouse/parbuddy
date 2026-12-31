@@ -195,7 +195,7 @@ final class GlassesVoiceAndRecapTests: XCTestCase {
         let course = CourseDetail(
             id: "test-course", name: "Pebble Demo", city: "NY",
             location: LatLon(lat: 40.7, lon: -74.0), source: "demo",
-            holeCount: 9, tees: [TeeSet(id: "blue", name: "Blue")], holes: holes
+            holeCount: 9, tees: [TeeSet(id: "blue", name: "Blue", rating: nil, slope: nil)], holes: holes
         )
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)
 
@@ -204,9 +204,9 @@ final class GlassesVoiceAndRecapTests: XCTestCase {
         let driveClip = ShotClip(id: UUID(), hole: 1, createdAt: t0.addingTimeInterval(-60), fileName: "h1.mp4", tracerFileName: nil, club: "Driver", source: .metaGlasses, isPOV: true, estimatedYards: 295)
 
         let scores = [
-            HoleScore(hole: 1, strokes: 4),
-            HoleScore(hole: 3, strokes: 1), // Hole in one!
-            HoleScore(hole: 5, strokes: 4), // Birdie on par 5
+            HoleScore(hole: 1, strokes: 4, putts: nil, fairway: nil, gir: nil),
+            HoleScore(hole: 3, strokes: 1, putts: nil, fairway: nil, gir: nil), // Hole in one!
+            HoleScore(hole: 5, strokes: 4, putts: nil, fairway: nil, gir: nil), // Birdie on par 5
         ]
         let round = GolfRound(
             id: UUID(), course: course, teeId: "blue", startedAt: t0, endedAt: t0.addingTimeInterval(3600),
@@ -249,14 +249,14 @@ final class GlassesVoiceAndRecapTests: XCTestCase {
         }
         let course = CourseDetail(
             id: "c", name: "Test", city: nil, location: LatLon(lat: 40.7, lon: -74.0),
-            source: "demo", holeCount: 9, tees: [TeeSet(id: "w", name: "White")], holes: holes
+            source: "demo", holeCount: 9, tees: [TeeSet(id: "w", name: "White", rating: nil, slope: nil)], holes: holes
         )
         let t0 = Date()
         let clips = (1...9).map { n in
             ShotClip(id: UUID(), hole: n, createdAt: t0.addingTimeInterval(Double(n)), fileName: "h\(n).mp4", tracerFileName: n <= 7 ? "t\(n).mp4" : nil)
         }
         let scores = (1...9).map { n in
-            HoleScore(hole: n, strokes: n == 9 ? 2 : 4) // Hole 9 is an eagle!
+            HoleScore(hole: n, strokes: n == 9 ? 2 : 4, putts: nil, fairway: nil, gir: nil) // Hole 9 is an eagle!
         }
         let round = GolfRound(id: UUID(), course: course, teeId: "w", startedAt: t0, endedAt: t0, currentHole: 9, scores: scores, clips: clips)
         let timeline = RoundRecapPlanner.plan(round: round, maxClips: 6)
