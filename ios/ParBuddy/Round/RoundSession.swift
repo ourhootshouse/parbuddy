@@ -255,6 +255,7 @@ final class RoundSession: ObservableObject {
     func finishRound() {
         guard var round else { return }
         speaker.stop()
+        GroupPlayController.shared.roundFinished(roundId: round.id)
         round.endedAt = Date()
         SocialStore.shared.syncRoundFinished(round)
         store.upsertHistory(round)
