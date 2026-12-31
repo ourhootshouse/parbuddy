@@ -2,6 +2,8 @@ import Foundation
 
 // MARK: - Group play API (Cloudflare Worker)
 
+private struct GroupAPIErrorEnvelope: Decodable { var error: String? }
+
 struct GroupAPI: Sendable {
     let baseURL: URL
 
@@ -58,8 +60,7 @@ struct GroupAPI: Sendable {
         guard let http = response as? HTTPURLResponse else { throw SocialAPIError.invalidResponse }
         if http.statusCode == 401 { throw SocialAPIError.unauthenticated }
         guard (200..<300).contains(http.statusCode) else {
-            struct Envelope: Decodable { var error: String? }
-            let code = (try? JSONDecoder().decode(Envelope.self, from: data))?.error ?? "http_\(http.statusCode)"
+            let code = (try? JSONDecoder().decode(GroupAPIErrorEnvelope.self, from: data))?.error ?? "http_\(http.statusCode)"
             throw SocialAPIError.server(status: http.statusCode, code: code)
         }
         return try JSONDecoder().decode(T.self, from: data)
