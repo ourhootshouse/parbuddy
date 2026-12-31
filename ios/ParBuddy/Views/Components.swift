@@ -19,13 +19,13 @@ struct ToParBadge: View {
     }
 
     private var background: Color {
-        if value < 0 { return PBTheme.emerald }
+        if value < 0 { return PBTheme.primaryFill }
         if value > 0 { return PBTheme.coral }
         return PBTheme.amber
     }
 
     private var foreground: Color {
-        value == 0 ? PBTheme.canvas : PBTheme.canvas
+        value < 0 ? PBTheme.onPrimary : PBTheme.canvas
     }
 }
 
@@ -193,14 +193,14 @@ struct CourseBadge: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(
                     LinearGradient(
-                        colors: [PBTheme.emerald.opacity(0.95), PBTheme.emerald.opacity(0.45)],
+                        colors: [PBTheme.secondaryFill, PBTheme.secondaryFill],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
                 )
             Image(systemName: "flag.fill")
                 .font(.system(size: 18, weight: .bold))
-                .foregroundStyle(PBTheme.canvas)
+                .foregroundStyle(PBTheme.sage)
         }
         .frame(width: 48, height: 48)
     }
@@ -274,14 +274,12 @@ struct PrimaryCTA: View {
                         .font(.system(size: 16, weight: .bold))
                 }
                 Text(title)
-                    .font(.system(size: 18, weight: .heavy))
+                    .font(.system(size: 18, weight: .semibold))
             }
-            .foregroundStyle(PBTheme.canvas)
+            .foregroundStyle(PBTheme.onPrimary)
             .frame(maxWidth: .infinity, minHeight: 54)
-            .background(PBTheme.emerald, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .shadow(color: PBTheme.emerald.opacity(0.28), radius: 16, y: 6)
         }
-        .buttonStyle(PressableButtonStyle())
+        .buttonStyle(PBPrimaryButtonStyle())
     }
 }
 
@@ -353,9 +351,9 @@ struct SegmentedPills<Option: Hashable>: View {
                 } label: {
                     Text(title(option))
                         .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(selection == option ? PBTheme.canvas : PBTheme.ivory)
+                        .foregroundStyle(selection == option ? PBTheme.onPrimary : PBTheme.ivory)
                         .frame(maxWidth: .infinity, minHeight: 36)
-                        .background(selection == option ? PBTheme.emerald : PBTheme.interactive, in: Capsule())
+                        .background(selection == option ? PBTheme.primaryFill : PBTheme.interactive, in: Capsule())
                 }
                 .buttonStyle(.plain)
             }
@@ -407,7 +405,7 @@ struct HUDPreviewCard: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(PBTheme.mute)
             } else {
-                hudLine(symbol: "▲", value: cleaned(snapshot.back), color: PBTheme.emerald, hero: false)
+                hudLine(symbol: "▲", value: cleaned(snapshot.back), color: PBTheme.backGreen, hero: false)
                 hudLine(symbol: "●", value: snapshot.center, color: PBTheme.amber, hero: true)
                 hudLine(symbol: "▼", value: cleaned(snapshot.front), color: PBTheme.coral, hero: false)
             }
@@ -424,7 +422,7 @@ struct HUDPreviewCard: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: compact ? 16 : 22, style: .continuous)
-                .stroke(PBTheme.emerald.opacity(0.28), lineWidth: 1)
+                .stroke(PBTheme.backGreen.opacity(0.28), lineWidth: 1)
         )
     }
 

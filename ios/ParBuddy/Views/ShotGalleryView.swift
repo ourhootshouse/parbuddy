@@ -346,11 +346,11 @@ struct ClipDetailView: View {
                 } label: {
                     Label("Tap Ball", systemImage: "scope")
                         .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(tapMode == .ball ? PBTheme.canvas : PBTheme.emerald)
+                        .foregroundStyle(tapMode == .ball ? PBTheme.onPrimary : PBTheme.emerald)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
                         .background(
-                            tapMode == .ball ? PBTheme.emerald : PBTheme.interactive,
+                            tapMode == .ball ? PBTheme.primaryFill : PBTheme.interactive,
                             in: Capsule()
                         )
                 }
@@ -384,9 +384,9 @@ struct ClipDetailView: View {
                     } label: {
                         Text(preset.label)
                             .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(active ? PBTheme.canvas : PBTheme.ivory)
+                            .foregroundStyle(active ? PBTheme.onPrimary : PBTheme.ivory)
                             .frame(maxWidth: .infinity, minHeight: 34)
-                            .background(active ? PBTheme.emerald : PBTheme.interactive, in: Capsule())
+                            .background(active ? PBTheme.primaryFill : PBTheme.interactive, in: Capsule())
                     }
                     .buttonStyle(.plain)
                 }
@@ -556,9 +556,9 @@ struct ClipDetailView: View {
         } label: {
             Text(title)
                 .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(PBTheme.canvas)
+                .foregroundStyle(PBTheme.onPrimary)
                 .frame(maxWidth: .infinity, minHeight: 42)
-                .background(PBTheme.emerald, in: Capsule())
+                .background(PBTheme.primaryFill, in: Capsule())
         }
         .buttonStyle(PressableButtonStyle())
     }
@@ -687,6 +687,7 @@ struct ClipDetailView: View {
             tapMode = .none
             reloadPlayer()
         } catch {
+            session.cleanupDeletedClipExport(clip: clip, fileName: name)
             statusMessage = error.localizedDescription
         }
     }

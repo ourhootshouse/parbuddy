@@ -8,6 +8,7 @@ enum AppTab: Hashable {
 
 struct RootView: View {
     @StateObject private var session = RoundSession()
+    @StateObject private var intro = OnboardingState()
     @State private var tab: AppTab = .play
     @ObservedObject private var diagnostics = PairingDiagnostics.shared
 
@@ -44,6 +45,24 @@ struct RootView: View {
         .sheet(isPresented: $session.showPairingConfirmation) {
             PairingConfirmationSheet(session: session)
                 .presentationDetents([.medium])
+        }
+        .background {
+            Color.clear
+                .sheet(isPresented: Binding(
+                    get: { intro.isPresented },
+                    set: { presented in
+                        if !presented { intro.dismiss() }
+                    }
+                )) {
+                    IntroView(state: intro)
+                }
+        }
+        .task {
+            // Give the root view time to appear before presenting the first-launch sheet.
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            if !Task.isCancelled && !session.showPairingConfirmation {
+                intro.presentIfNeeded()
+            }
         }
     }
 }

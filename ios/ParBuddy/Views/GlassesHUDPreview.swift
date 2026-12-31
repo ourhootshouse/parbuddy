@@ -95,7 +95,7 @@ struct RawOpticalBuffer: View {
         .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .stroke(PBTheme.emerald.opacity(0.28), lineWidth: 1)
+                .stroke(PBTheme.backGreen.opacity(0.28), lineWidth: 1)
         )
         .accessibilityLabel("Raw Optical HUD preview")
     }
@@ -137,7 +137,7 @@ struct OpticalHUDOverlay: View {
                     glowText("H\(snapshot.hole) · Par \(snapshot.par)", size: 12, weight: .bold, color: PBTheme.ivory)
                     glowText(snapshot.toPar, size: 13, weight: .heavy, color: PBTheme.amber)
                 }
-                hudLine(symbol: "▲", value: cleaned(snapshot.back), color: PBTheme.emerald, hero: false)
+                hudLine(symbol: "▲", value: cleaned(snapshot.back), color: PBTheme.backGreen, hero: false)
                 hudLine(symbol: "●", value: snapshot.center, color: PBTheme.amber, hero: true)
                 hudLine(symbol: "▼", value: cleaned(snapshot.front), color: PBTheme.coral, hero: false)
                 if snapshot.recording {
@@ -147,7 +147,7 @@ struct OpticalHUDOverlay: View {
                 }
             }
         }
-        .shadow(color: PBTheme.emerald.opacity(opticalBlack ? 0.15 : 0.55), radius: opticalBlack ? 2 : 8)
+        .shadow(color: PBTheme.backGreen.opacity(opticalBlack ? 0.15 : 0.55), radius: opticalBlack ? 2 : 8)
     }
 
     private func hudLine(symbol: String, value: String, color: Color, hero: Bool) -> some View {
