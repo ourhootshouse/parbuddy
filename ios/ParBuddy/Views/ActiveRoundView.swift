@@ -130,6 +130,7 @@ struct ActiveRoundView: View {
         let yards = GeoMath.displayHoleYards(hole.yards, unit: session.distanceUnit)
         return HStack(spacing: 10) {
             holeStepButton("chevron.left") { session.stepHole(-1) }
+                .accessibilityIdentifier("round.holePrev")
             VStack(spacing: 3) {
                 Text("Hole \(hole.number) · Par \(hole.par) · \(yards.map(String.init) ?? "—") \(session.distanceUnit.abbreviation)")
                     .font(.pbNumber(15, weight: .heavy))
@@ -137,6 +138,7 @@ struct ActiveRoundView: View {
             }
             .frame(maxWidth: .infinity)
             holeStepButton("chevron.right") { session.stepHole(1) }
+                .accessibilityIdentifier("round.holeNext")
             Menu {
                 Button("Recenter map") { recenterToken += 1 }
                 Button("Shot clips") { showGallery = true }
@@ -167,6 +169,8 @@ struct ActiveRoundView: View {
                     .foregroundStyle(PBTheme.ivory)
                     .frame(width: 36, height: 36)
             }
+            .accessibilityIdentifier("round.overflowMenu")
+            .accessibilityLabel("Round menu")
         }
         .foregroundStyle(PBTheme.ivory)
         .padding(.horizontal, 12)

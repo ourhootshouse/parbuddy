@@ -178,6 +178,11 @@ final class RoundSession: ObservableObject {
     private var lastLoggedGPSDecision: String?
     private var lastGPSLogTime: Date = .distantPast
 
+    func discardActiveRoundForUITests() {
+        round = nil
+        store.saveActive(nil)
+    }
+
     func sendLogsFromHUD() {
         showHUDToast("Sending logs…")
         Task {

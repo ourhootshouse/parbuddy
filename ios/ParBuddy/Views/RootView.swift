@@ -81,6 +81,9 @@ struct RootView: View {
         .shakeToSendLogs()
         .onAppear {
             let args = ProcessInfo.processInfo.arguments
+            if args.contains("-UITestResetRound") {
+                session.discardActiveRoundForUITests()
+            }
             if args.contains("-UITestSimulatedGlasses") {
                 session.setGlassesMode(.simulated)
             }

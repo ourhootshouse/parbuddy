@@ -302,29 +302,29 @@ jobs:
         working-directory: ios
         run: |
           set -euo pipefail
-          mkdir -p ui-screenshots
+          mkdir -p ui-screenshots/raw ui-screenshots/steps
           if [ -d UITests.xcresult ]; then
-            xcrun xcresulttool export attachments --path UITests.xcresult --output-path ui-screenshots || true
-            # Rename exported files using manifest.json so filenames match step names (01_intro.png, etc.)
+            xcrun xcresulttool export attachments --path UITests.xcresult --output-path ui-screenshots/raw || true
             python3 - <<'PY'
-          import json, os, pathlib, shutil
-          root = pathlib.Path("ui-screenshots")
-          manifest = root / "manifest.json"
+          import json, pathlib, re, shutil
+          raw = pathlib.Path("ui-screenshots/raw")
+          steps = pathlib.Path("ui-screenshots/steps")
+          manifest = raw / "manifest.json"
           if manifest.exists():
               data = json.loads(manifest.read_text())
               for test in data:
                   for att in test.get("attachments", []):
-                      src = root / att.get("exportedFileName", "")
+                      src = raw / att.get("exportedFileName", "")
                       suggested = att.get("suggestedHumanReadableName", "")
-                      if src.exists() and suggested:
-                          base = suggested.split("_0_")[0]
-                          if not base.endswith(".png"):
-                              base = base + ".png"
-                          dst = root / base
-                          if src != dst:
-                              shutil.copy2(src, dst)
-          for p in sorted(root.glob("*.png")):
-              print("Screenshot:", p.name, p.stat().st_size, "bytes")
+                      if not src.exists() or not suggested:
+                          continue
+                      base = suggested.split("_0_")[0]
+                      if not base.endswith(".png"):
+                          base = base + ".png"
+                      if re.match(r"^\d\d_[A-Za-z0-9_]+\.png$", base):
+                          shutil.copy2(src, steps / base)
+          for p in sorted(steps.glob("*.png")):
+              print("Step screenshot:", p.name, p.stat().st_size, "bytes")
           PY
           fi
 
@@ -333,5 +333,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ui-test-screenshots
-          path: ios/ui-screenshots/*.png
+          path: ios/ui-screenshots/steps/*.png
           if-no-files-found: warn
