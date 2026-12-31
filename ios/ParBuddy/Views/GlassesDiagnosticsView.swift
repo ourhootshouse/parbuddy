@@ -78,6 +78,12 @@ struct GlassesDiagnosticsView: View {
                     }
                 }
 
+                if diagnostics.inputsPermissionDenied {
+                    Section("Glasses controls") {
+                        Text("Meta hasn't given ParBuddy permission to read glasses swipes and buttons directly. There is no Allow prompt for this on the iPhone or in Meta AI: the Inputs capability has to be turned on for ParBuddy in the Meta Wearables Developer Center. Until then, use the Prev hole, Score, Next hole, and Voice buttons on the glasses display.")
+                    }
+                }
+
                 Section("App and connection") {
                     ForEach(Array(diagnostics.summary.enumerated()), id: \.offset) { _, row in
                         VStack(alignment: .leading, spacing: 3) {

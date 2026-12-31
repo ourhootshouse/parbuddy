@@ -9,6 +9,8 @@ enum DiagnosticsUploadReason: String {
     case sessionStateChanged = "session_state_changed"
     case periodic = "periodic"
     case manual = "manual"
+    case displayProblem = "display_problem"
+    case background = "background"
 }
 
 struct DiagnosticsUploadPayload: Codable, Equatable {
@@ -42,6 +44,8 @@ enum DiagnosticsUploadPolicy {
     static let installIdKey = "parbuddy.diagnosticsInstallId"
     static let periodicInterval: TimeInterval = 120
     static let debounceInterval: TimeInterval = 6
+    /// Display problems upload quickly so a blank HUD is captured while it is happening.
+    static let urgentDebounceInterval: TimeInterval = 1.5
 
     /// Sharing is on unless the user turned it off.
     static func sharingEnabled(defaults: UserDefaults = .standard) -> Bool {
@@ -59,6 +63,11 @@ enum DiagnosticsUploadPolicy {
     static func trigger(for message: String) -> DiagnosticsUploadReason? {
         let lower = message.lowercased()
         if lower.hasPrefix("glasses input #") { return nil }
+        if lower.hasPrefix("glasses display state: stopped") || lower.hasPrefix("glasses display state: stopping") { return .displayProblem }
+        if lower.hasPrefix("glasses display:"),
+           lower.contains("failed") || lower.contains("stopped") || lower.contains("recovery limit") || lower.contains("deferred") {
+            return .displayProblem
+        }
         if lower.hasPrefix("glasses inputs retry limit reached") { return .inputAttachFailed }
         if lower.contains("input"), lower.contains("fail") || lower.contains("error") || lower.contains("unavailable") || lower.contains("returned nil") {
             return .inputAttachFailed
@@ -123,6 +132,7 @@ final class DiagnosticsUploader: ObservableObject {
     private var periodicTask: Task<Void, Never>?
     private var cancellables: Set<AnyCancellable> = []
     private var started = false
+    private var lifecycleObservers: [NSObjectProtocol] = []
 
     init(
         diagnostics: PairingDiagnostics? = nil,
@@ -148,6 +158,23 @@ final class DiagnosticsUploader: ObservableObject {
                 self.scheduleAutomaticUpload(reason: reason)
             }
             .store(in: &cancellables)
+        let center = NotificationCenter.default
+        lifecycleObservers = [
+            center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in await self?.appDidEnterBackground() }
+            },
+            center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.updatePeriodicLoop() }
+            },
+        ]
+    }
+
+    /// Uploads the latest log when the app goes to the background during a glasses round,
+    /// so a tester switching apps still leaves a report behind.
+    func appDidEnterBackground() async {
+        guard periodicEligible, DiagnosticsUploadPolicy.sharingEnabled(defaults: defaults) else { return }
+        diagnostics.log("ParBuddy moved to the background")
+        _ = await upload(reason: .background, note: nil)
     }
 
     func setGlassesTabVisible(_ visible: Bool) {
@@ -156,8 +183,12 @@ final class DiagnosticsUploader: ObservableObject {
     }
 
     func setRoundActive(glassesModeOn: Bool) {
+        let started = glassesModeOn && !roundActiveWithGlasses
         roundActiveWithGlasses = glassesModeOn
         updatePeriodicLoop()
+        if started, DiagnosticsUploadPolicy.sharingEnabled(defaults: defaults) {
+            Task { [weak self] in _ = await self?.upload(reason: .periodic, note: "glasses round started") }
+        }
     }
 
     private var periodicEligible: Bool { glassesTabVisible || roundActiveWithGlasses }
@@ -179,8 +210,11 @@ final class DiagnosticsUploader: ObservableObject {
     }
 
     func periodicTick() async {
-        guard periodicEligible, hasNewEvents else { return }
-        _ = await upload(reason: .periodic, note: nil)
+        guard periodicEligible else { return }
+        // Upload every tick during an active glasses round, even with no new events, so a
+        // quiet or blank-HUD stretch still leaves a report showing the glasses state.
+        let fresh = hasNewEvents
+        _ = await upload(reason: .periodic, note: fresh ? nil : "heartbeat: no new glasses events")
     }
 
     var hasNewEvents: Bool {
@@ -194,12 +228,13 @@ final class DiagnosticsUploader: ObservableObject {
     private func scheduleAutomaticUpload(reason: DiagnosticsUploadReason) {
         guard DiagnosticsUploadPolicy.sharingEnabled(defaults: defaults) else { return }
         // Keep the most specific reason if several arrive during the debounce window.
-        if pendingReason == nil || reason == .connectionFailed || reason == .inputAttachFailed {
+        if pendingReason == nil || reason == .connectionFailed || reason == .inputAttachFailed || reason == .displayProblem {
             pendingReason = reason
         }
         debounceTask?.cancel()
+        let wait = reason == .displayProblem ? DiagnosticsUploadPolicy.urgentDebounceInterval : DiagnosticsUploadPolicy.debounceInterval
         debounceTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(DiagnosticsUploadPolicy.debounceInterval * 1_000_000_000))
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
             guard !Task.isCancelled, let self, let reason = self.pendingReason else { return }
             self.pendingReason = nil
             self.debounceTask = nil

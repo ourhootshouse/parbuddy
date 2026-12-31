@@ -147,6 +147,8 @@ final class PairingDiagnostics: ObservableObject {
     @Published private(set) var devices: [String] = []
     @Published private(set) var permissions: [String: String] = [:]
     @Published private(set) var inputsStatus = "Not attached yet"
+    /// True after Meta reports InputsError.permissionDenied (Inputs capability not enabled for the app).
+    @Published private(set) var inputsPermissionDenied = false
     @Published private(set) var lastInputsFailure = "None"
 
     private let defaults: UserDefaults?
@@ -224,6 +226,11 @@ final class PairingDiagnostics: ObservableObject {
         let safe = PairingDiagnosticsFormat.sanitize(value)
         guard inputsStatus != safe else { return }
         inputsStatus = safe
+    }
+
+    func setInputsPermissionDenied(_ value: Bool) {
+        guard inputsPermissionDenied != value else { return }
+        inputsPermissionDenied = value
     }
 
     func recordInputsFailure(_ value: String) {

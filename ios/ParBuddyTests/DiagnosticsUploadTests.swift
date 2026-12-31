@@ -34,6 +34,14 @@ final class DiagnosticsUploadTests: XCTestCase {
         XCTAssertNil(DiagnosticsUploadPolicy.trigger(for: "Devices discovered: none"))
     }
 
+    func testDisplayStopAndSendFailuresTriggerAnUpload() {
+        XCTAssertEqual(DiagnosticsUploadPolicy.trigger(for: "Glasses display state: stopped"), .displayProblem)
+        XCTAssertEqual(DiagnosticsUploadPolicy.trigger(for: "Glasses display: send failed (HUD update): capability not active; state stopped"), .displayProblem)
+        XCTAssertEqual(DiagnosticsUploadPolicy.trigger(for: "Glasses display: recovery limit reached (display stopped); will retry on the next session start"), .displayProblem)
+        XCTAssertNil(DiagnosticsUploadPolicy.trigger(for: "Glasses display state: started"))
+        XCTAssertNil(DiagnosticsUploadPolicy.trigger(for: "Glasses display: HUD cleared for sleep"))
+    }
+
     func testPayloadExcludesLocationAndIncludesState() {
         let defaults = freshDefaults()
         let diagnostics = PairingDiagnostics(defaults: defaults)
