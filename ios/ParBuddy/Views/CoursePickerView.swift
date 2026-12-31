@@ -195,8 +195,10 @@ struct CoursePickerView: View {
         opening = true
         if let local = api.bundledCourse(id: summary.id) {
             selected = local
+        } else if let fetched = try? await api.course(id: summary.id) {
+            selected = fetched
         } else {
-            selected = try? await api.course(id: summary.id)
+            selected = api.offlineStore.load(id: summary.id)
         }
         opening = false
     }

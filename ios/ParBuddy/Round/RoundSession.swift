@@ -109,6 +109,8 @@ final class RoundSession: ObservableObject {
         }
         startLocationPump()
         refreshPreviewSnapshot()
+        bindWatchCallbacks()
+        syncExtensions(force: true)
     }
 
     private static let glassesModeKey = "parbuddy.glassesHUDMode"
@@ -332,6 +334,7 @@ final class RoundSession: ObservableObject {
         refreshSmartYardages()
         Task { await loadSmartCourseData(forceConditions: true) }
         wakeHUD()
+        syncExtensions(force: true)
     }
 
     func stepHole(_ delta: Int) {
@@ -875,6 +878,43 @@ final class RoundSession: ObservableObject {
 
     func persist() {
         store.saveActiveRound(round)
+        syncExtensions(force: false)
+    }
+
+    private func syncExtensions(force: Bool) {
+        LiveActivityManager.shared.sync(round: round, yardage: yardage, history: history, force: force)
+        PhoneWatchBridge.shared.pushRound(round, yardage: yardage, force: force)
+    }
+
+    private func bindWatchCallbacks() {
+        let bridge = PhoneWatchBridge.shared
+        bridge.onSaveScore = { [weak self] roundId, holeNumber, strokes, putts in
+            self?.applyWatchScore(roundId: roundId, hole: holeNumber, strokes: strokes, putts: putts)
+        }
+        bridge.onChangeHole = { [weak self] roundId, holeNumber in
+            self?.applyWatchHoleChange(roundId: roundId, hole: holeNumber)
+        }
+        bridge.onRequestSync = { [weak self] in
+            self?.syncExtensions(force: true)
+        }
+    }
+
+    func applyWatchScore(roundId: String, hole: Int, strokes: Int, putts: Int?) {
+        guard let round, round.id.uuidString == roundId else { return }
+        updateScore(hole: hole) { entry in
+            entry.strokes = strokes
+            if let putts { entry.putts = putts }
+        }
+        if let updated = self.round, updated.resolvedSettings.shareLiveWithFriends {
+            SocialStore.shared.publishScoreUpdate(round: updated, hole: hole, strokes: strokes)
+        }
+        syncExtensions(force: true)
+    }
+
+    func applyWatchHoleChange(roundId: String, hole: Int) {
+        guard let round, round.id.uuidString == roundId else { return }
+        guard round.currentHole != hole else { return }
+        setHole(hole)
     }
 
     func applyIdleTimer() {
