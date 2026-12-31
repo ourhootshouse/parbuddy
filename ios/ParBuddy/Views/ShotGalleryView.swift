@@ -224,6 +224,7 @@ struct ClipDetailView: View {
     @State private var impactTime: Double = 0
     @State private var stabilization: [StabilizationSample] = []
     @State private var hasTrace = false
+    @State private var showShareClip = false
 
     @State private var shapeConfig: ShotShapeConfig = ShotShapeConfig.loadSaved()
 
@@ -260,6 +261,16 @@ struct ClipDetailView: View {
                 }
             }
             .navigationTitle("Shot Tracer")
+            .sheet(isPresented: $showShareClip) {
+                let targetName = currentClip.tracerFileName ?? currentClip.fileName
+                let targetURL = session.store.clipURL(fileName: targetName)
+                ShareClipSheet(
+                    fileURL: targetURL,
+                    courseName: session.round?.course.name,
+                    defaultHole: currentClip.hole,
+                    roundId: session.round?.id
+                )
+            }
             .onAppear {
                 reloadPlayer()
                 Task {
@@ -493,6 +504,18 @@ struct ClipDetailView: View {
                     Task { await session.saveClipToPhotos(currentClip) }
                 }
             }
+            Button {
+                PBHaptics.tap()
+                showShareClip = true
+            } label: {
+                Label("Share with Friends", systemImage: "person.2.fill")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(PBTheme.canvas)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(PBTheme.emerald, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .buttonStyle(PressableButtonStyle())
+            .disabled(tracing)
         }
     }
 

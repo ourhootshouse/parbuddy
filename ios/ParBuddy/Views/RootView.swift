@@ -2,6 +2,7 @@ import SwiftUI
 
 enum AppTab: Hashable {
     case play
+    case friends
     case history
     case glasses
 }
@@ -11,6 +12,7 @@ struct RootView: View {
     @StateObject private var intro = OnboardingState()
     @State private var tab: AppTab = .play
     @ObservedObject private var diagnostics = PairingDiagnostics.shared
+    @ObservedObject private var social = SocialStore.shared
 
     var body: some View {
         Group {
@@ -21,6 +23,10 @@ struct RootView: View {
                     CoursePickerView(session: session, selectedTab: $tab)
                         .tabItem { Label("Play", systemImage: "flag.fill") }
                         .tag(AppTab.play)
+                    FriendsView()
+                        .tabItem { Label("Friends", systemImage: "person.2.fill") }
+                        .badge(social.incomingRequestCount)
+                        .tag(AppTab.friends)
                     NavigationStack { HistoryView(session: session, selectedTab: $tab) }
                         .tabItem { Label("History", systemImage: "clock") }
                         .tag(AppTab.history)
@@ -35,6 +41,10 @@ struct RootView: View {
         }
         .preferredColorScheme(.dark)
         .onOpenURL { url in
+            if social.handleInviteURL(url) {
+                tab = .friends
+                return
+            }
             Task { await session.handleOpenURL(url) }
         }
         .alert("Couldn't connect to your glasses", isPresented: $diagnostics.showFailureAlert, presenting: diagnostics.failure) { _ in

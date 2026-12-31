@@ -41,4 +41,38 @@ export interface CourseDetail extends CourseSummary {
 export interface Env {
   GOLFKIT_API_KEY?: string;
   COURSE_CACHE?: KVNamespace;
+  DB?: D1Database;
+  CLIPS?: R2Bucket;
+  APNS_KEY?: string;
+  APNS_KEY_ID?: string;
+  APNS_TEAM_ID?: string;
+  APNS_BUNDLE_ID?: string;
 }
+
+export interface UserProfile {
+  id: string;
+  handle: string;
+  displayName: string;
+  handicap: number | null;
+  inviteCode: string;
+  inviteUrl: string;
+  notifyRoundStart: boolean;
+  notifyBirdieOrBetter: boolean;
+  notifyRoundFinish: boolean;
+  notifyClips: boolean;
+}
+
+export interface PublicUser {
+  id: string;
+  handle: string;
+  displayName: string;
+  handicap: number | null;
+}
+
+export interface LiveHoleScore {
+  hole: number;
+  par: number;
+  strokes: number;
+}
+
+export type HighlightTag = "hole_in_one" | "eagle" | "birdie" | "great_shot";
