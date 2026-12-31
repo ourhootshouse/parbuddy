@@ -30,7 +30,7 @@ final class PhoneWatchBridge: NSObject, ObservableObject {
     func pushRound(_ round: GolfRound?, yardage: YardageFix, force: Bool = false) {
         guard WCSession.isSupported() else { return }
         let session = WCSession.default
-        guard session.activationState == .activated else { return }
+        guard session.activationState == .activated, session.isPaired else { return }
 
         let now = Date()
         if !force && now.timeIntervalSince(lastPushDate) < 3.0 {

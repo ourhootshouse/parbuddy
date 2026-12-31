@@ -64,10 +64,12 @@ final class OfflineCourseStore: @unchecked Sendable {
             try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
             let url = fileURL(for: course.id)
             var record = OfflineCourseRecord(course: course, downloadedAt: downloadedAt, sizeBytes: 0, version: 1)
-            let preliminary = try encoder.encode(record)
-            record.sizeBytes = preliminary.count
-            let finalData = try encoder.encode(record)
-            record.sizeBytes = finalData.count
+            var finalData = try encoder.encode(record)
+            for _ in 0..<3 {
+                if record.sizeBytes == finalData.count { break }
+                record.sizeBytes = finalData.count
+                finalData = try encoder.encode(record)
+            }
             try finalData.write(to: url, options: [.atomic])
             return record
         }
