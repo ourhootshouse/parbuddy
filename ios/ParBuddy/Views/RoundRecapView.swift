@@ -5,7 +5,7 @@ import SwiftUI
 struct RoundRecapView: View {
     @ObservedObject var session: RoundSession
     let round: GolfRound
-    @Environment(.dismiss) private var dismiss
+    @Environment(\.dismiss) private var dismiss
 
     @State private var timeline: RecapTimeline
     @State private var exportedURL: URL?

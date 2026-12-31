@@ -190,7 +190,7 @@ final class VoiceScoringController: ObservableObject {
             try session.setCategory(
                 .playAndRecord,
                 mode: .voiceChat,
-                options: [.allowBluetooth, .defaultToSpeaker, .mixWithOthers]
+                options: [.allowBluetoothHFP, .defaultToSpeaker, .mixWithOthers]
             )
             if let inputs = session.availableInputs {
                 let hfp = inputs.first(where: { port in
