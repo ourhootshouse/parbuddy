@@ -37,7 +37,7 @@ struct IntroView: View {
                     card(icon: "iphone", title: "Everything works on your iPhone",
                          subtitle: "You don't need glasses to use ParBuddy. Start playing with just your iPhone.") {
                         feature("map", "Play the whole round", "Course maps, live yardages, scoring, and shot clips all work without pairing.")
-                        feature("speaker.wave.2", "Hear your distance", "The Speak yardage button reads your hole, par, distance, and score aloud.")
+                        feature("speaker.wave.2", "Hear your distance", "The Speak yardage button reads your hole, par, distances to the green, and score aloud. Tap it again to stop.")
                         feature("eyeglasses", "Glasses are optional", "Connect Meta Ray-Ban Display whenever you want to see the HUD without looking at your phone.")
                     }
                     .tag(1)

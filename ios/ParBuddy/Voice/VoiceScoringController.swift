@@ -38,6 +38,9 @@ final class VoiceScoringController: ObservableObject {
     @Published private(set) var lastFeedback: String = ""
 
     var onCommand: ((VoiceCommand) -> Void)?
+    /// Called when the golfer explicitly asks to talk, which takes priority over playback.
+    var onListenRequested: (() -> Void)?
+    var isSpeechOutputActive: (() -> Bool)?
 
     private var speechRecognizer: SFSpeechRecognizer?
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
@@ -52,6 +55,8 @@ final class VoiceScoringController: ObservableObject {
     private var suspendedForCamera = false
     private var resumeStateAfterCamera: VoiceListeningState = .off
     private var remoteCommandRegistered = false
+    private var pausedForSpeech = false
+    private var recognitionGeneration = 0
 
     init() {
         speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
@@ -81,6 +86,43 @@ final class VoiceScoringController: ObservableObject {
         }
     }
 
+    func pauseForSpeech() {
+        guard !pausedForSpeech else { return }
+        pausedForSpeech = true
+        restartTask?.cancel()
+        if state == .listeningCommand {
+            armedWindowTask?.cancel()
+        }
+        if state.isActive || audioEngine.isRunning {
+            stopAudioEngine()
+        }
+    }
+
+    /// Returns true if the listening session took over audio again.
+    @discardableResult
+    func resumeAfterSpeech() -> Bool {
+        guard pausedForSpeech else { return state.isActive }
+        pausedForSpeech = false
+        guard state.isActive else { return false }
+        if suspendedForCamera { return true }
+        startRecognitionLoop()
+        if state == .listeningCommand {
+            startArmedWindow()
+        }
+        return state.isActive
+    }
+
+    private func startArmedWindow() {
+        armedWindowTask?.cancel()
+        armedWindowTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            guard let self, !Task.isCancelled else { return }
+            if self.state == .listeningCommand {
+                self.state = .standbyWakeWord
+            }
+        }
+    }
+
     func startWakeWordStandby() async {
         guard await ensurePermissions() else { return }
         armedWindowTask?.cancel()
@@ -93,31 +135,42 @@ final class VoiceScoringController: ObservableObject {
     /// Triggered by glasses touchpad/button, in-app mic button, or headset remote.
     func armPushToTalk() async {
         guard await ensurePermissions() else { return }
+        let wasSpeaking = isSpeechOutputActive?() == true
+        if wasSpeaking {
+            // Mark the new state first so resuming after speech doesn't use the old one.
+            state = .listeningCommand
+            onListenRequested?()
+            registerRemoteTrigger()
+            if audioEngine.isRunning && state == .listeningCommand {
+                startArmedWindow()
+                return
+            }
+        }
         state = .listeningCommand
         registerRemoteTrigger()
         startRecognitionLoop()
-        armedWindowTask?.cancel()
-        armedWindowTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 8_000_000_000)
-            guard let self, !Task.isCancelled else { return }
-            if self.state == .listeningCommand {
-                self.state = .standbyWakeWord
-            }
-        }
+        startArmedWindow()
     }
 
     func stop() {
         armedWindowTask?.cancel()
         restartTask?.cancel()
-        stopAudioEngine()
+        let wasListening = state != .off || audioEngine.isRunning
+        if wasListening { stopAudioEngine() }
         state = .off
-        restorePlaybackAudioSession()
+        suspendedForCamera = false
+        resumeStateAfterCamera = .off
+        // The speaker owns the session until its utterance finishes.
+        if pausedForSpeech { return }
+        if wasListening {
+            restorePlaybackAudioSession()
+        }
     }
 
     /// Meta DAT ordering constraint: HFP route must be settled before starting a DAT camera stream,
     /// or cleanly paused while capturing if HFP isn't needed for the clip.
     func prepareAudioRouteForCameraStream() async {
-        guard state.isActive else { return }
+        guard state.isActive, !pausedForSpeech else { return }
         configureHFPAudioSession()
         try? await Task.sleep(nanoseconds: 250_000_000)
         refreshInputRoute()
@@ -137,6 +190,7 @@ final class VoiceScoringController: ObservableObject {
         resumeStateAfterCamera = .off
         guard target.isActive else { return }
         state = target
+        guard !pausedForSpeech else { return }
         startRecognitionLoop()
     }
 
@@ -186,12 +240,12 @@ final class VoiceScoringController: ObservableObject {
 
     private func configureHFPAudioSession() {
         let session = AVAudioSession.sharedInstance()
+        let options: AVAudioSession.CategoryOptions = [.allowBluetoothHFP, .allowBluetoothA2DP, .defaultToSpeaker, .mixWithOthers]
         do {
-            try session.setCategory(
-                .playAndRecord,
-                mode: .voiceChat,
-                options: [.allowBluetoothHFP, .defaultToSpeaker, .mixWithOthers]
-            )
+            // Keep the session stable across recognition restarts.
+            if session.category != .playAndRecord || session.mode != .default || session.categoryOptions != options {
+                try session.setCategory(.playAndRecord, mode: .default, options: options)
+            }
             if let inputs = session.availableInputs {
                 let hfp = inputs.first(where: { port in
                     port.portType == .bluetoothHFP && (
@@ -200,10 +254,14 @@ final class VoiceScoringController: ObservableObject {
                     )
                 }) ?? inputs.first(where: { $0.portType == .bluetoothHFP })
                 if let hfp {
-                    try? session.setPreferredInput(hfp)
+                    if session.preferredInput?.uid != hfp.uid {
+                        try? session.setPreferredInput(hfp)
+                    }
+                } else if session.preferredInput != nil {
+                    try? session.setPreferredInput(nil)
                 }
             }
-            try session.setActive(true, options: .notifyOthersOnDeactivation)
+            try session.setActive(true)
         } catch {
             state = .unavailable("Audio session error")
         }
@@ -212,7 +270,8 @@ final class VoiceScoringController: ObservableObject {
 
     private func restorePlaybackAudioSession() {
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .spokenAudio, options: [.allowBluetoothA2DP, .duckOthers])
+        try? session.setPreferredInput(nil)
+        try? session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
         try? session.setActive(false, options: .notifyOthersOnDeactivation)
         refreshInputRoute()
     }
@@ -233,8 +292,10 @@ final class VoiceScoringController: ObservableObject {
     }
 
     private func startRecognitionLoop() {
+        guard !pausedForSpeech, !suspendedForCamera else { return }
         stopAudioEngine()
         configureHFPAudioSession()
+        guard state.isActive else { return }
         guard let speechRecognizer, speechRecognizer.isAvailable else {
             state = .unavailable("Speech unavailable")
             return
@@ -266,9 +327,13 @@ final class VoiceScoringController: ObservableObject {
             return
         }
 
+        recognitionGeneration += 1
+        let generation = recognitionGeneration
         recognitionTask = speechRecognizer.recognitionTask(with: request) { [weak self] result, error in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, self.recognitionGeneration == generation,
+                      !self.pausedForSpeech, !self.suspendedForCamera,
+                      self.state.isActive else { return }
                 if let result {
                     let text = result.bestTranscription.formattedString
                     self.handlePartialTranscript(text, isFinal: result.isFinal)
@@ -290,6 +355,7 @@ final class VoiceScoringController: ObservableObject {
     }
 
     private func scheduleRecognitionRestart() {
+        guard !pausedForSpeech, !suspendedForCamera, state.isActive else { return }
         restartTask?.cancel()
         restartTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 350_000_000)
@@ -299,6 +365,7 @@ final class VoiceScoringController: ObservableObject {
     }
 
     private func stopAudioEngine() {
+        recognitionGeneration += 1
         recognitionTask?.cancel()
         recognitionTask = nil
         recognitionRequest?.endAudio()
@@ -310,6 +377,7 @@ final class VoiceScoringController: ObservableObject {
     }
 
     private func handlePartialTranscript(_ transcript: String, isFinal: Bool) {
+        guard !pausedForSpeech, isSpeechOutputActive?() != true, state.isActive else { return }
         lastHeardTranscript = transcript
         let requireWake = (state == .standbyWakeWord)
         let normalized = VoiceCommandParser.normalize(transcript)
@@ -360,7 +428,7 @@ final class VoiceScoringController: ObservableObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, self.state.isActive, !self.suspendedForCamera else { return }
+                guard let self, self.state.isActive, !self.suspendedForCamera, !self.pausedForSpeech else { return }
                 self.refreshInputRoute()
                 self.scheduleRecognitionRestart()
             }
