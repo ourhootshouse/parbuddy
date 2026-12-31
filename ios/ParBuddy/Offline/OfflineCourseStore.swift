@@ -6,12 +6,15 @@ struct OfflineCourseRecord: Codable, Equatable, Sendable, Identifiable {
     var downloadedAt: Date
     var sizeBytes: Int
     var version: Int
+    /// Bunker and water geometry saved with the course so hazard and layup yardages work with no signal.
+    var hazards: [CourseHazard]?
 
-    init(course: CourseDetail, downloadedAt: Date = Date(), sizeBytes: Int = 0, version: Int = 1) {
+    init(course: CourseDetail, downloadedAt: Date = Date(), sizeBytes: Int = 0, version: Int = 1, hazards: [CourseHazard]? = nil) {
         self.course = course
         self.downloadedAt = downloadedAt
         self.sizeBytes = sizeBytes
         self.version = version
+        self.hazards = hazards
     }
 
     var formattedSize: String {
@@ -63,7 +66,12 @@ final class OfflineCourseStore: @unchecked Sendable {
         try queue.sync {
             try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
             let url = fileURL(for: course.id)
-            var record = OfflineCourseRecord(course: course, downloadedAt: downloadedAt, sizeBytes: 0, version: 1)
+            // Keep hazards saved earlier for this course when only the geometry is refreshed.
+            let existingHazards: [CourseHazard]? = {
+                guard let data = try? Data(contentsOf: url) else { return nil }
+                return (try? decoder.decode(OfflineCourseRecord.self, from: data))?.hazards
+            }()
+            var record = OfflineCourseRecord(course: course, downloadedAt: downloadedAt, sizeBytes: 0, version: 1, hazards: existingHazards)
             var finalData = try encoder.encode(record)
             for _ in 0..<3 {
                 if record.sizeBytes == finalData.count { break }
@@ -73,6 +81,29 @@ final class OfflineCourseStore: @unchecked Sendable {
             try finalData.write(to: url, options: [.atomic])
             return record
         }
+    }
+
+    /// Saves hazard geometry alongside an already downloaded course. No-op if the course isn't downloaded.
+    func saveHazards(_ hazards: [CourseHazard], courseId: String) {
+        queue.sync {
+            let url = fileURL(for: courseId)
+            guard let data = try? Data(contentsOf: url),
+                  var record = try? decoder.decode(OfflineCourseRecord.self, from: data) else { return }
+            record.hazards = hazards
+            for _ in 0..<3 {
+                guard let encoded = try? encoder.encode(record) else { return }
+                if record.sizeBytes == encoded.count {
+                    try? encoded.write(to: url, options: [.atomic])
+                    return
+                }
+                record.sizeBytes = encoded.count
+            }
+        }
+    }
+
+    func loadHazards(courseId: String) -> [CourseHazard]? {
+        guard let hazards = record(id: courseId)?.hazards, !hazards.isEmpty else { return nil }
+        return hazards
     }
 
     func load(id: String) -> CourseDetail? {
@@ -191,6 +222,17 @@ final class OfflineCourseManager: ObservableObject {
         } catch {
             lastError = "Could not save offline copy: \(error.localizedDescription)"
         }
+        Task { await self.cacheHazards(for: course) }
+    }
+
+    /// Fetches bunker/water geometry for a downloaded course and stores it locally.
+    func cacheHazards(for course: CourseDetail, api: SmartConditionsAPI = SmartConditionsAPI()) async {
+        guard store.isDownloaded(id: course.id) else { return }
+        let fetched = await api.fetchHazards(near: course.location, radiusMeters: 1200)
+        let hazards = fetched.isEmpty ? HazardMath.demoHazards(for: course) : fetched
+        guard !hazards.isEmpty else { return }
+        store.saveHazards(hazards, courseId: course.id)
+        refresh()
     }
 
     func download(courseId: String, api: CourseAPI = CourseAPI()) async {

@@ -231,6 +231,7 @@ final class RoundSession: ObservableObject {
         scorePrompt.clear()
         syncPromptPublished()
         advance = HoleAdvanceEngine(currentHole: startHole, holeCount: teed.holes.count, holeOrder: order)
+        OfflineCourseManager.shared.cacheCourse(course)
         persist()
         location.start()
         applyIdleTimer()
@@ -273,6 +274,7 @@ final class RoundSession: ObservableObject {
         layupOptions = []
         location.stop()
         applyIdleTimer()
+        syncExtensions(force: true)
     }
 
     @discardableResult
@@ -289,7 +291,10 @@ final class RoundSession: ObservableObject {
     private func performHistoryDeletion(ids: Set<UUID>?) -> Bool {
         let before = store.loadRounds()
         let deleting = before.filter { ids?.contains($0.id) ?? true }
-        defer { history = store.loadRounds() }
+        defer {
+            history = store.loadRounds()
+            syncExtensions(force: true)
+        }
         store.retryPendingDeletionCleanup()
         do {
             let remaining = try store.deleteHistory(ids: ids, activeRound: round)
@@ -838,6 +843,9 @@ final class RoundSession: ObservableObject {
         if !hudSleeping {
             Task { await pushHUD() }
         }
+        if round != nil {
+            syncExtensions(force: false)
+        }
     }
 
     private func pushHUD() async {
@@ -965,6 +973,10 @@ final class RoundSession: ObservableObject {
             let fetched = await conditionsAPI.fetchHazards(near: round.course.location, radiusMeters: 1200)
             if !fetched.isEmpty {
                 courseHazards = fetched
+                OfflineCourseStore.shared.saveHazards(fetched, courseId: round.course.id)
+            } else if let cached = OfflineCourseStore.shared.loadHazards(courseId: round.course.id) {
+                // No signal: use the hazards saved with the offline course.
+                courseHazards = cached
             } else {
                 courseHazards = HazardMath.demoHazards(for: round.course)
             }
