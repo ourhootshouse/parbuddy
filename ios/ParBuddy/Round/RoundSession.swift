@@ -905,8 +905,9 @@ final class RoundSession: ObservableObject {
             entry.strokes = strokes
             if let putts { entry.putts = putts }
         }
-        if let updated = self.round, updated.resolvedSettings.shareLiveWithFriends {
-            SocialStore.shared.publishScoreUpdate(round: updated, hole: hole, strokes: strokes)
+        if let updated = self.round, updated.resolvedSettings.shareLiveWithFriends,
+           let h = self.hole(number: hole) {
+            SocialStore.shared.syncHoleScore(round: updated, hole: hole, par: h.par, strokes: strokes)
         }
         syncExtensions(force: true)
     }
