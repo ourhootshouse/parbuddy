@@ -163,6 +163,7 @@ struct ActiveRoundView: View {
                         showSendLogsAlert = true
                     }
                 }
+                .accessibilityIdentifier("round.menuSendLogs")
                 Button("End Round", role: .destructive) { showEndConfirm = true }
                     .accessibilityIdentifier("round.menuEnd")
             } label: {

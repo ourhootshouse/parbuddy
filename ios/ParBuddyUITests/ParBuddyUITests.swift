@@ -21,6 +21,32 @@ final class ParBuddyUITests: XCTestCase {
         add(attachment)
     }
 
+    /// SwiftUI Menu items sometimes report an invalid activation point while visible.
+    /// Tap the center coordinate in that case; callers still assert the resulting UI.
+    private func tapMenuItem(_ item: XCUIElement, menuButton: XCUIElement) {
+        if !item.waitForExistence(timeout: 4) {
+            menuButton.tap()
+        }
+        XCTAssertTrue(item.waitForExistence(timeout: 4), "Menu item \(item) should be visible")
+        if item.isHittable {
+            item.tap()
+            return
+        }
+        let frame = item.frame
+        if frame.width > 1, frame.height > 1, frame.origin.x.isFinite, frame.origin.y.isFinite {
+            item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            return
+        }
+        // The menu closed between queries. Open it again and tap the item's center.
+        menuButton.tap()
+        XCTAssertTrue(item.waitForExistence(timeout: 4), "Menu item should reappear after reopening the menu")
+        if item.isHittable {
+            item.tap()
+        } else {
+            item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
+    }
+
     private func dismissAlertIfPresent(_ app: XCUIApplication, timeout: TimeInterval = 5) -> Bool {
         let alert = app.alerts.firstMatch
         if alert.waitForExistence(timeout: timeout) {
@@ -129,16 +155,16 @@ final class ParBuddyUITests: XCTestCase {
         let menuBtn = app.buttons["round.overflowMenu"]
         XCTAssertTrue(menuBtn.waitForExistence(timeout: 5), "Round overflow menu should exist")
         menuBtn.tap()
-        let sendLogs = app.buttons["Send logs now"]
+        let sendLogs = app.buttons["round.menuSendLogs"]
         XCTAssertTrue(sendLogs.waitForExistence(timeout: 4), "Send logs now should be in overflow menu")
-        sendLogs.tap()
+        tapMenuItem(sendLogs, menuButton: menuBtn)
         XCTAssertTrue(dismissAlertIfPresent(app, timeout: 8), "Send logs now should display report ID alert")
 
         // End round
         menuBtn.tap()
         let endRound = app.buttons["round.menuEnd"]
         XCTAssertTrue(endRound.waitForExistence(timeout: 4), "End Round should be in overflow menu")
-        endRound.tap()
+        tapMenuItem(endRound, menuButton: menuBtn)
         let confirmEnd = app.buttons["round.confirmEnd"]
         XCTAssertTrue(confirmEnd.waitForExistence(timeout: 4), "End Round confirmation should appear")
         if confirmEnd.isHittable {
