@@ -210,6 +210,12 @@ struct ClipDetailView: View {
     @State private var apexHandle = ShotTracerMath.defaultHandles.apex
     @State private var landHandle = ShotTracerMath.defaultHandles.land
     @State private var previewArc: BezierArc?
+    @State private var videoSize: CGSize = .zero
+    @State private var awaitingBallTap = false
+    @State private var statusMessage: String?
+    @State private var impactTime: Double = 0
+    @State private var stabilization: [StabilizationSample] = []
+    @State private var hasTrace = false
 
     var body: some View {
         NavigationStack {
@@ -217,7 +223,12 @@ struct ClipDetailView: View {
                 Color.black.ignoresSafeArea()
                 VStack(spacing: 14) {
                     videoStage
-                    if adjusting {
+                    if let statusMessage {
+                        Text(statusMessage)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(PBTheme.amber)
+                            .multilineTextAlignment(.center)
+                    } else if adjusting {
                         Text("Drag Start, Apex, and Land onto the swing, then export the tracer.")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(PBTheme.amber)
@@ -231,15 +242,20 @@ struct ClipDetailView: View {
             .navigationTitle("Shot Tracer")
             .onAppear {
                 reloadPlayer()
-                Task { poster = await ShotTracerProcessor.thumbnail(for: session.store.clipURL(fileName: clip.fileName)) }
+                Task {
+                    let url = session.store.clipURL(fileName: clip.fileName)
+                    videoSize = await ShotTracerProcessor.orientedVideoSize(url: url)
+                    poster = await ShotTracerProcessor.thumbnail(for: url)
+                }
             }
         }
     }
 
     private var videoStage: some View {
         GeometryReader { geo in
+            let rect = videoRect(in: geo.size)
             ZStack {
-                if adjusting, let poster {
+                if (adjusting || awaitingBallTap), let poster {
                     Image(uiImage: poster)
                         .resizable()
                         .scaledToFit()
@@ -248,17 +264,45 @@ struct ClipDetailView: View {
                     VideoPlayer(player: player)
                 }
                 if adjusting {
-                    TracerArcCanvas(arc: currentArc, progress: 1)
-                    handleLayer(in: geo.size)
-                } else if let previewArc {
-                    TracerArcCanvas(arc: previewArc, progress: 1)
-                        .allowsHitTesting(false)
+                    TracerArcCanvas(arc: currentArc, progress: 1, videoRect: rect, offset: .zero)
+                    handleLayer(in: rect)
+                } else if let previewArc, hasTrace {
+                    TimelineView(.animation(minimumInterval: 1.0 / 20.0)) { _ in
+                        let time = player?.currentTime().seconds ?? 0
+                        let grown = ShotTracerMath.growthProgress(time: time, impact: impactTime)
+                        // Before playback starts, show the full arc so the result is visible immediately.
+                        let progress = time <= 0.05 ? 1 : grown
+                        let shift = ShotTracerMath.offset(at: time, samples: stabilization)
+                        TracerArcCanvas(
+                            arc: previewArc,
+                            progress: progress,
+                            videoRect: rect,
+                            offset: shift
+                        )
+                    }
+                    .allowsHitTesting(false)
+                }
+                if awaitingBallTap {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .gesture(
+                            SpatialTapGesture(coordinateSpace: .named("tracerStage"))
+                                .onEnded { value in
+                                    guard let point = TracerCoordinateSpace.normalizedPoint(value.location, in: rect) else { return }
+                                    applyBallTap(point)
+                                }
+                        )
                 }
             }
             .coordinateSpace(name: "tracerStage")
         }
         .frame(height: 420)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private func videoRect(in size: CGSize) -> TracerVideoRect {
+        let content = videoSize.width > 1 && videoSize.height > 1 ? videoSize : size
+        return TracerCoordinateSpace.aspectFitRect(content: content, in: size)
     }
 
     private var actionRow: some View {
@@ -270,8 +314,10 @@ struct ClipDetailView: View {
                 .disabled(tracing)
                 galleryAction(adjusting ? "Adjusting…" : "Adjust Arc") {
                     player?.pause()
+                    awaitingBallTap = false
                     adjusting = true
                     previewArc = currentArc
+                    hasTrace = true
                 }
             }
             HStack(spacing: 8) {
@@ -292,20 +338,21 @@ struct ClipDetailView: View {
 
     private var currentArc: BezierArc {
         let handles = ShotTracerMath.normalizedHandles(start: startHandle, apex: apexHandle, land: landHandle)
-        return ShotTracerMath.arcFromManualSeeds(launch: handles.0, apex: handles.1, landing: handles.2)
+        return ShotTracerMath.clampedToFrame(
+            ShotTracerMath.arcFromManualSeeds(launch: handles.0, apex: handles.1, landing: handles.2)
+        )
     }
 
-    private func handleLayer(in size: CGSize) -> some View {
+    private func handleLayer(in rect: TracerVideoRect) -> some View {
         ZStack {
-            dragHandle(title: "Start", point: $startHandle, color: PBTheme.emerald, in: size)
-            dragHandle(title: "Apex", point: $apexHandle, color: PBTheme.amber, in: size)
-            dragHandle(title: "Land", point: $landHandle, color: PBTheme.coral, in: size)
+            dragHandle(title: "Start", point: $startHandle, color: PBTheme.emerald, in: rect)
+            dragHandle(title: "Apex", point: $apexHandle, color: PBTheme.amber, in: rect)
+            dragHandle(title: "Land", point: $landHandle, color: PBTheme.coral, in: rect)
         }
     }
 
-    private func dragHandle(title: String, point: Binding<TracePoint>, color: Color, in size: CGSize) -> some View {
-        let x = point.wrappedValue.x * size.width
-        let y = point.wrappedValue.y * size.height
+    private func dragHandle(title: String, point: Binding<TracePoint>, color: Color, in rect: TracerVideoRect) -> some View {
+        let mapped = TracerCoordinateSpace.viewPoint(point.wrappedValue, in: rect)
         return VStack(spacing: 4) {
             Circle()
                 .fill(color)
@@ -319,12 +366,13 @@ struct ClipDetailView: View {
                 .padding(.vertical, 2)
                 .background(Color.black.opacity(0.55), in: Capsule())
         }
-        .position(x: x, y: y)
+        .position(x: mapped.x, y: mapped.y)
         .gesture(
             DragGesture(coordinateSpace: .named("tracerStage"))
                 .onChanged { value in
-                    point.wrappedValue.x = ShotTracerMath.clampHandle(value.location.x / max(size.width, 1))
-                    point.wrappedValue.y = ShotTracerMath.clampHandle(value.location.y / max(size.height, 1))
+                    guard let normalized = TracerCoordinateSpace.normalizedPoint(value.location, in: rect, clamp: true) else { return }
+                    point.wrappedValue.x = ShotTracerMath.clampHandle(normalized.x)
+                    point.wrappedValue.y = ShotTracerMath.clampHandle(normalized.y)
                     previewArc = currentArc
                 }
         )
@@ -346,25 +394,74 @@ struct ClipDetailView: View {
     }
 
     private func reloadPlayer() {
-        let latest = currentClip
-        let name = latest.tracerFileName ?? latest.fileName
-        player = AVPlayer(url: session.store.clipURL(fileName: name))
+        // Always preview the original swing and draw the tracer on top, so the
+        // overlay, export, and saved video use the same arc.
+        let url = session.store.clipURL(fileName: clip.fileName)
+        player = AVPlayer(url: url)
+    }
+
+    private func applyBallTap(_ point: TracePoint) {
+        awaitingBallTap = false
+        startHandle = point
+        let arc = ShotTracerMath.broadcastArc(ball: point)
+        apexHandle = arc.apex
+        landHandle = arc.end
+        previewArc = arc
+        hasTrace = true
+        adjusting = true
+        statusMessage = "Ball set. Drag Apex or Land to adjust, then export."
+        Task { await export(arc: arc) }
     }
 
     private func traceAuto() async {
         tracing = true
+        statusMessage = "Finding the ball and impact…"
         defer { tracing = false }
         let url = session.store.clipURL(fileName: clip.fileName)
-        guard let result = await ShotTracerProcessor.process(video: url) else {
-            adjusting = true
-            player?.pause()
+        let result = await withTimeout(seconds: 20) {
+            await ShotTracerProcessor.process(video: url)
+        }
+        guard let result else {
+            await enterManualBallMode(message: "Tracing took too long. Tap the ball.", addressTime: 0)
+            return
+        }
+        if videoSize == .zero { videoSize = result.videoSize }
+        impactTime = result.impactTime
+        stabilization = result.stabilization
+        if result.needsManualBall {
+            startHandle = result.arc.start
+            apexHandle = result.arc.apex
+            landHandle = result.arc.end
+            await enterManualBallMode(
+                message: result.message ?? "Tap the ball.",
+                addressTime: result.addressTime
+            )
             return
         }
         startHandle = result.arc.start
         apexHandle = result.arc.apex
         landHandle = result.arc.end
         previewArc = result.arc
+        hasTrace = true
+        awaitingBallTap = false
+        adjusting = false
+        statusMessage = nil
         await export(arc: result.arc)
+        await player?.seek(to: .zero)
+        player?.play()
+    }
+
+    private func enterManualBallMode(message: String, addressTime: Double) async {
+        let url = session.store.clipURL(fileName: clip.fileName)
+        if let frame = await ShotTracerProcessor.poster(for: url, at: addressTime) {
+            poster = frame
+        }
+        player?.pause()
+        awaitingBallTap = true
+        adjusting = false
+        hasTrace = false
+        previewArc = nil
+        statusMessage = message
     }
 
     private func exportManualArc() async {
@@ -379,13 +476,33 @@ struct ClipDetailView: View {
         let name = "tracer-\(clip.id.uuidString).mp4"
         let output = session.store.clipURL(fileName: name)
         do {
-            try await ShotTracerProcessor.exportTracedVideo(source: url, arc: arc, to: output)
+            try await ShotTracerProcessor.exportTracedVideo(
+                source: url,
+                arc: arc,
+                to: output,
+                impactTime: impactTime,
+                stabilization: stabilization
+            )
             session.attachTracer(clip: clip, fileName: name)
             previewArc = arc
+            hasTrace = true
             adjusting = false
             reloadPlayer()
         } catch {
-            session.lastError = error.localizedDescription
+            statusMessage = error.localizedDescription
+        }
+    }
+
+    private func withTimeout<T: Sendable>(seconds: Double, operation: @escaping @Sendable () async -> T?) async -> T? {
+        await withTaskGroup(of: T?.self) { group in
+            group.addTask { await operation() }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
         }
     }
 }
@@ -393,6 +510,8 @@ struct ClipDetailView: View {
 struct TracerArcCanvas: View {
     let arc: BezierArc
     var progress: Double = 1
+    var videoRect: TracerVideoRect? = nil
+    var offset: TraceOffset = .zero
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 24, paused: progress < 0.88)) { timeline in
@@ -404,14 +523,17 @@ struct TracerArcCanvas: View {
     }
 
     private func draw(in context: inout GraphicsContext, size: CGSize, date: Date) {
+        let rect = videoRect ?? TracerVideoRect(x: 0, y: 0, width: Double(size.width), height: Double(size.height))
         let steps = 48
-        let last = max(1, Int(Double(steps) * min(max(progress, 0), 1)))
+        let clamped = min(max(progress, 0), 1)
+        guard clamped > 0 else { return }
+        let last = max(1, Int(Double(steps) * clamped))
         var bloom = Path()
         var core = Path()
         for i in 0...last {
             let t = Double(i) / Double(steps)
             let point = ShotTracerMath.point(on: arc, t: t)
-            let cg = CGPoint(x: point.x * size.width, y: point.y * size.height)
+            let cg = TracerCoordinateSpace.viewPoint(point, in: rect, offset: offset)
             if i == 0 {
                 bloom.move(to: cg)
                 core.move(to: cg)
@@ -430,9 +552,9 @@ struct TracerArcCanvas: View {
             with: .color(.white),
             style: StrokeStyle(lineWidth: 3.2, lineCap: .round, lineJoin: .round)
         )
-        if progress > 0.88 {
+        if clamped > 0.88 {
             let pulse = 0.5 + 0.5 * abs(sin(date.timeIntervalSinceReferenceDate * 6))
-            let land = CGPoint(x: arc.end.x * size.width, y: arc.end.y * size.height)
+            let land = TracerCoordinateSpace.viewPoint(arc.end, in: rect, offset: offset)
             let radius = 8 + pulse * 7
             let ring = Path(ellipseIn: CGRect(x: land.x - radius, y: land.y - radius, width: radius * 2, height: radius * 2))
             context.stroke(ring, with: .color(PBTheme.emerald.opacity(0.85)), lineWidth: 2)

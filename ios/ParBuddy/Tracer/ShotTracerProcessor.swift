@@ -10,6 +10,13 @@ struct TracerResult {
     var points: [TracePoint]
     var arc: BezierArc
     var usedManualSeeds: Bool
+    var impactTime: Double = 0
+    var addressTime: Double = 0
+    var confidence: Double = 1
+    var needsManualBall: Bool = false
+    var message: String? = nil
+    var stabilization: [StabilizationSample] = []
+    var videoSize: CGSize = .zero
 }
 
 enum ShotTracerExportError: LocalizedError {
@@ -42,17 +49,77 @@ enum ShotTracerProcessor {
         return points
     }
 
+    /// Auto trace. Always returns a result: when the ball is not confident, `needsManualBall` is true
+    /// and the caller should ask the golfer to tap the ball.
     static func process(video url: URL, manual: (TracePoint, TracePoint, TracePoint)? = nil) async -> TracerResult? {
+        let size = await orientedVideoSize(url: url)
         if let manual {
-            let arc = ShotTracerMath.arcFromManualSeeds(launch: manual.0, apex: manual.1, landing: manual.2)
-            return TracerResult(points: [manual.0, manual.1, manual.2], arc: arc, usedManualSeeds: true)
+            let arc = ShotTracerMath.clampedToFrame(
+                ShotTracerMath.arcFromManualSeeds(launch: manual.0, apex: manual.1, landing: manual.2)
+            )
+            return TracerResult(points: [manual.0, manual.1, manual.2], arc: arc, usedManualSeeds: true, videoSize: size)
         }
-        let detected = await detect(video: url)
-        guard let arc = ShotTracerMath.quadraticArc(from: detected) else { return nil }
-        return TracerResult(points: ShotTracerMath.smooth(detected), arc: arc, usedManualSeeds: false)
+        let deadline = Date().addingTimeInterval(6)
+        guard let detection = await ShotTracerDetector.analyze(video: url, deadline: deadline) else {
+            let arc = ShotTracerMath.broadcastArc(ball: TracePoint(x: 0.5, y: 0.74, t: 0))
+            return TracerResult(
+                points: [],
+                arc: arc,
+                usedManualSeeds: false,
+                confidence: 0,
+                needsManualBall: true,
+                message: "Couldn't read this clip automatically. Tap the ball.",
+                videoSize: size
+            )
+        }
+        let confident = detection.confidence >= 0.45
+        let arc = ShotTracerMath.broadcastArc(ball: detection.point, horizonY: detection.horizonY)
+        let stabilization = await ShotTracerStabilizer.samples(
+            video: url,
+            from: detection.addressTime,
+            deadline: Date().addingTimeInterval(4)
+        )
+        return TracerResult(
+            points: [detection.point],
+            arc: arc,
+            usedManualSeeds: false,
+            impactTime: detection.impactTime,
+            addressTime: detection.addressTime,
+            confidence: detection.confidence,
+            needsManualBall: !confident,
+            message: confident ? nil : "Couldn't find the ball automatically. Tap the ball.",
+            stabilization: stabilization,
+            videoSize: size
+        )
     }
 
-    static func exportTracedVideo(source: URL, arc: BezierArc, to output: URL) async throws {
+    static func orientedVideoSize(url: URL) async -> CGSize {
+        let asset = AVURLAsset(url: url)
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+              let natural = try? await track.load(.naturalSize),
+              let transform = try? await track.load(.preferredTransform) else {
+            return .zero
+        }
+        return TracerCoordinateSpace.orientedSize(naturalSize: natural, preferredTransform: transform)
+    }
+
+    static func poster(for url: URL, at seconds: Double) async -> UIImage? {
+        let asset = AVAsset(url: url)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 1280, height: 1280)
+        let time = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
+        guard let cg = try? generator.copyCGImage(at: time, actualTime: nil) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+
+    static func exportTracedVideo(
+        source: URL,
+        arc: BezierArc,
+        to output: URL,
+        impactTime: Double = 0,
+        stabilization: [StabilizationSample] = []
+    ) async throws {
         try? FileManager.default.removeItem(at: output)
         let asset = AVAsset(url: source)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
@@ -64,10 +131,14 @@ enum ShotTracerProcessor {
         let rendered = natural.applying(transform)
         let size = CGSize(width: abs(rendered.width), height: abs(rendered.height))
         let reader = try AVAssetReader(asset: asset)
-        let readerOutput = AVAssetReaderTrackOutput(
-            track: track,
-            outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+        // Render through a video composition so portrait clips (stored landscape with a
+        // preferred transform) come out upright, matching the on-screen preview.
+        let composition = try await AVMutableVideoComposition.videoComposition(withPropertiesOf: asset)
+        let readerOutput = AVAssetReaderVideoCompositionOutput(
+            videoTracks: [track],
+            videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
         )
+        readerOutput.videoComposition = composition
         reader.add(readerOutput)
         guard reader.startReading() else { throw ShotTracerExportError.readerFailed }
 
@@ -97,13 +168,20 @@ enum ShotTracerProcessor {
         let totalSeconds = max(duration.seconds, 0.001)
         var appended = 0
         while let sample = readerOutput.copyNextSampleBuffer() {
+            var waits = 0
             while !input.isReadyForMoreMediaData {
+                waits += 1
+                if waits > 2500 || writer.status == .failed {
+                    throw writer.error ?? ShotTracerExportError.writerFailed
+                }
                 try await Task.sleep(nanoseconds: 2_000_000)
             }
             let pts = CMSampleBufferGetPresentationTimeStamp(sample)
-            let progress = min(1, max(0, pts.seconds / totalSeconds))
+            _ = totalSeconds
+            let progress = ShotTracerMath.growthProgress(time: pts.seconds, impact: impactTime)
+            let shift = ShotTracerMath.offset(at: pts.seconds, samples: stabilization)
             guard let pixel = CMSampleBufferGetImageBuffer(sample) else { continue }
-            let frame = composite(pixelBuffer: pixel, size: size, arc: arc, progress: progress) ?? pixel
+            let frame = composite(pixelBuffer: pixel, size: size, arc: arc, progress: progress, offset: shift) ?? pixel
             if adaptor.append(frame, withPresentationTime: pts) {
                 appended += 1
             }
@@ -120,7 +198,9 @@ enum ShotTracerProcessor {
         let renderer = UIGraphicsImageRenderer(size: size)
         return renderer.image { ctx in
             base.draw(in: CGRect(origin: .zero, size: size))
-            drawBroadcastArc(arc, progress: progress, size: size, in: ctx.cgContext)
+            if progress > 0 {
+                drawBroadcastArc(arc, progress: progress, size: size, in: ctx.cgContext)
+            }
         }
     }
 
@@ -134,19 +214,21 @@ enum ShotTracerProcessor {
         return UIImage(cgImage: cg)
     }
 
-    private static func composite(pixelBuffer: CVPixelBuffer, size: CGSize, arc: BezierArc, progress: Double) -> CVPixelBuffer? {
+    private static func composite(pixelBuffer: CVPixelBuffer, size: CGSize, arc: BezierArc, progress: Double, offset: TraceOffset = .zero) -> CVPixelBuffer? {
         let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
         let context = CIContext()
         guard let cg = context.createCGImage(ciImage, from: CGRect(origin: .zero, size: size)) else { return nil }
         let image = UIImage(cgImage: cg)
         let drawn = UIGraphicsImageRenderer(size: size).image { ctx in
             image.draw(in: CGRect(origin: .zero, size: size))
-            drawBroadcastArc(arc, progress: progress, size: size, in: ctx.cgContext)
+            if progress > 0 {
+                drawBroadcastArc(arc, progress: progress, size: size, in: ctx.cgContext, offset: offset)
+            }
         }
         return pixelBufferFromImage(drawn, size: size)
     }
 
-    static func drawBroadcastArc(_ arc: BezierArc, progress: Double, size: CGSize, in context: CGContext) {
+    static func drawBroadcastArc(_ arc: BezierArc, progress: Double, size: CGSize, in context: CGContext, offset: TraceOffset = .zero) {
         let steps = 56
         let clamped = min(max(progress, 0), 1)
         let last = max(1, Int(Double(steps) * clamped))
@@ -161,8 +243,8 @@ enum ShotTracerProcessor {
         for i in 0..<last {
             let t0 = Double(i) / Double(steps)
             let t1 = Double(i + 1) / Double(steps)
-            let p0 = canvasPoint(ShotTracerMath.point(on: arc, t: t0), size: size)
-            let p1 = canvasPoint(ShotTracerMath.point(on: arc, t: t1), size: size)
+            let p0 = canvasPoint(ShotTracerMath.point(on: arc, t: t0), size: size, offset: offset)
+            let p1 = canvasPoint(ShotTracerMath.point(on: arc, t: t1), size: size, offset: offset)
             let width = CGFloat(ShotTracerMath.tracerStrokeWidth(t: (t0 + t1) / 2, base: Double(base)))
 
             context.setShadow(offset: .zero, blur: 18, color: bloom.cgColor)
@@ -181,7 +263,7 @@ enum ShotTracerProcessor {
         }
 
         if clamped > 0.45 {
-            let apex = canvasPoint(arc.apex, size: size)
+            let apex = canvasPoint(arc.apex, size: size, offset: offset)
             context.setShadow(offset: .zero, blur: 8, color: bloom.cgColor)
             context.setFillColor(UIColor.white.cgColor)
             context.fillEllipse(in: CGRect(x: apex.x - 4.5, y: apex.y - 4.5, width: 9, height: 9))
@@ -189,7 +271,7 @@ enum ShotTracerProcessor {
 
         let pulse = ShotTracerMath.landingPulse(progress: clamped)
         if pulse > 0 {
-            let land = canvasPoint(arc.end, size: size)
+            let land = canvasPoint(arc.end, size: size, offset: offset)
             let radius = 7 + CGFloat(pulse) * 8
             context.setShadow(offset: .zero, blur: 14, color: bloom.cgColor)
             context.setStrokeColor(emerald.withAlphaComponent(0.35 + 0.5 * pulse).cgColor)
@@ -201,8 +283,8 @@ enum ShotTracerProcessor {
         context.restoreGState()
     }
 
-    private static func canvasPoint(_ point: TracePoint, size: CGSize) -> CGPoint {
-        CGPoint(x: point.x * size.width, y: point.y * size.height)
+    private static func canvasPoint(_ point: TracePoint, size: CGSize, offset: TraceOffset = .zero) -> CGPoint {
+        CGPoint(x: (point.x + offset.dx) * size.width, y: (point.y + offset.dy) * size.height)
     }
 
     private static func pixelBufferFromImage(_ image: UIImage, size: CGSize) -> CVPixelBuffer? {
