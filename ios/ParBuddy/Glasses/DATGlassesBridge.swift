@@ -47,6 +47,7 @@ final class DATGlassesBridge: GlassesBridging {
     private var displaySendPending = false
     private var inputsPermissionDenied = false
     private var loggedSleepSkip = false
+    private var lastDeferredLog: String?
     private var inputEventCount = 0
     private var sessionPaused = false
     private var captureShortPressTask: Task<Void, Never>?
@@ -355,7 +356,11 @@ final class DATGlassesBridge: GlassesBridging {
         }
         guard GlassesDisplayPolicy.shouldSend(content, current: shownContent) else { return }
         if display.state != .started {
-            diag.log("Glasses display: send deferred, display state \(display.state) (\(reason))")
+            let deferred = "Glasses display: send deferred, display state \(display.state)"
+            if deferred != lastDeferredLog {
+                lastDeferredLog = deferred
+                diag.log("\(deferred) (\(reason))")
+            }
             if display.state == .stopped {
                 recoverDisplay(reason: "send while stopped")
             }
@@ -396,6 +401,7 @@ final class DATGlassesBridge: GlassesBridging {
                 switch state {
                 case .started:
                     self.displayRecoveryAttempts = 0
+                    self.lastDeferredLog = nil
                     self.shownContent = nil
                     self.scheduleDisplaySend(reason: "display started")
                 case .stopped:
