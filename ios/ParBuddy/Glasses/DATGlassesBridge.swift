@@ -46,6 +46,7 @@ final class DATGlassesBridge: GlassesBridging {
     private var displaySendTask: Task<Void, Never>?
     private var displaySendPending = false
     private var inputsPermissionDenied = false
+    private var loggedSleepSkip = false
     private var inputEventCount = 0
     private var sessionPaused = false
     private var captureShortPressTask: Task<Void, Never>?
@@ -307,7 +308,8 @@ final class DATGlassesBridge: GlassesBridging {
         guard GlassesDisplayPolicy.allowsSleepClear(inputsActive: inputsActive) else {
             // Clearing the display also removes the on-display buttons, and without
             // inputs nothing on the glasses could wake the HUD again.
-            if shownContent != .cleared {
+            if shownContent != .cleared, !loggedSleepSkip {
+                loggedSleepSkip = true
                 diag.log("Glasses display: keeping the HUD visible instead of sleeping it (glasses inputs inactive, on-display buttons are the only controls)")
             }
             return
