@@ -58,6 +58,8 @@ enum DiagnosticsUploadPolicy {
     /// Classifies a diagnostics log line into an automatic upload trigger, if any.
     static func trigger(for message: String) -> DiagnosticsUploadReason? {
         let lower = message.lowercased()
+        if lower.hasPrefix("glasses input #") { return nil }
+        if lower.hasPrefix("glasses inputs retry limit reached") { return .inputAttachFailed }
         if lower.contains("input"), lower.contains("fail") || lower.contains("error") || lower.contains("unavailable") || lower.contains("returned nil") {
             return .inputAttachFailed
         }
@@ -260,8 +262,10 @@ final class DiagnosticsUploader: ObservableObject {
     func makePayload(reason: DiagnosticsUploadReason, note: String?, entries: [PairingLogEntry]? = nil) -> DiagnosticsUploadPayload {
         let info = Bundle.main.infoDictionary ?? [:]
         let list = entries ?? diagnostics.entries
-        let inputLines = list.reversed().filter { $0.message.lowercased().contains("input") }
-        let inputStatus = inputLines.first.map { $0.message } ?? "No input events recorded"
+        var inputStatus = diagnostics.inputsStatus
+        if diagnostics.lastInputsFailure != "None" {
+            inputStatus += "; last error: " + diagnostics.lastInputsFailure
+        }
         let scrub = DiagnosticsUploadPolicy.scrubLocation
         return DiagnosticsUploadPayload(
             installId: DiagnosticsUploadPolicy.installId(defaults: defaults),
