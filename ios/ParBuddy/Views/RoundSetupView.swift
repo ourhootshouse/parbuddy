@@ -3,6 +3,7 @@ import SwiftUI
 struct RoundSetupView: View {
     @ObservedObject var session: RoundSession
     let course: CourseDetail
+    @ObservedObject private var offlineManager = OfflineCourseManager.shared
     @Environment(\.dismiss) private var dismiss
 
     @State private var teeId: String
@@ -80,10 +81,59 @@ struct RoundSetupView: View {
                     MetaPill(text: "\(yards) yd", tint: PBTheme.emerald)
                 }
             }
+            offlineActionRow
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
         .pbCard()
+    }
+
+    private var offlineActionRow: some View {
+        let downloaded = offlineManager.isDownloaded(course.id)
+        let downloading = offlineManager.downloadingIds.contains(course.id)
+        return HStack(spacing: 10) {
+            if downloaded {
+                Label("Saved for offline", systemImage: "checkmark.circle.fill")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(PBTheme.sage)
+                if let rec = offlineManager.record(for: course.id) {
+                    Text(rec.formattedSize)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(PBTheme.mute)
+                }
+                Spacer()
+                Button("Remove") {
+                    PBHaptics.tap()
+                    offlineManager.delete(courseId: course.id)
+                }
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(PBTheme.mute)
+            } else {
+                Button {
+                    PBHaptics.tap()
+                    offlineManager.cacheCourse(course)
+                } label: {
+                    HStack(spacing: 6) {
+                        if downloading {
+                            ProgressView().tint(PBTheme.ivory).scaleEffect(0.8)
+                        } else {
+                            Image(systemName: "arrow.down.circle.fill")
+                        }
+                        Text("Download for offline")
+                            .font(.system(size: 13, weight: .bold))
+                    }
+                    .foregroundStyle(PBTheme.ivory)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(PBTheme.secondaryFill, in: Capsule())
+                    .overlay(Capsule().stroke(PBTheme.secondaryBorder, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .disabled(downloading)
+                Spacer()
+            }
+        }
+        .padding(.top, 4)
     }
 
     private var teeSelector: some View {

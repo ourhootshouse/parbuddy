@@ -49,7 +49,10 @@ final class CourseSearchController: ObservableObject {
 
     init(api: CourseAPI = CourseAPI()) {
         self.api = api
-        bundledCatalog = api.bundledSummaries(matching: "")
+        bundledCatalog = CourseSearch.merge(
+            bundled: api.bundledSummaries(matching: ""),
+            remote: api.offlineStore.listSummaries(matching: "")
+        )
         results = bundledCatalog
     }
 
@@ -58,7 +61,7 @@ final class CourseSearchController: ObservableObject {
     }
 
     func cardInfo(for summary: CourseSummary) -> CourseCardInfo {
-        if let detail = api.bundledCourse(id: summary.id) {
+        if let detail = api.bundledCourse(id: summary.id) ?? api.offlineStore.load(id: summary.id) {
             return CourseCardInfo(
                 summary: summary,
                 par: detail.totalPar,
@@ -70,7 +73,7 @@ final class CourseSearchController: ObservableObject {
             summary: summary,
             par: nil,
             teeCount: 0,
-            offlineReady: summary.source.lowercased() == "demo"
+            offlineReady: summary.source.lowercased() == "demo" || api.offlineStore.isDownloaded(id: summary.id)
         )
     }
 
@@ -91,7 +94,10 @@ final class CourseSearchController: ObservableObject {
     }
 
     func bootstrap() async {
-        bundledCatalog = api.bundledSummaries(matching: "")
+        bundledCatalog = CourseSearch.merge(
+            bundled: api.bundledSummaries(matching: ""),
+            remote: api.offlineStore.listSummaries(matching: "")
+        )
         applyLocalFilter()
         await runRemoteSearch(for: query)
     }

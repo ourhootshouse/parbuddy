@@ -108,15 +108,16 @@ jobs:
           IOS_DIST_CERT_P12_BASE64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}
           IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
           IOS_PROVISION_PROFILE_BASE64: ${{ secrets.IOS_PROVISION_PROFILE_BASE64 }}
+          IOS_WIDGETS_PROVISION_PROFILE_BASE64: ${{ secrets.IOS_WIDGETS_PROVISION_PROFILE_BASE64 }}
+          WATCH_PROVISION_PROFILE_BASE64: ${{ secrets.WATCH_PROVISION_PROFILE_BASE64 }}
+          WATCH_WIDGETS_PROVISION_PROFILE_BASE64: ${{ secrets.WATCH_WIDGETS_PROVISION_PROFILE_BASE64 }}
         run: |
           set -euo pipefail
           CERT_PATH="$RUNNER_TEMP/dist.p12"
-          APP_PROFILE_PATH="$RUNNER_TEMP/app.mobileprovision"
           KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
           KEYCHAIN_PASSWORD="$(openssl rand -base64 32)"
 
           echo "$IOS_DIST_CERT_P12_BASE64" | base64 --decode > "$CERT_PATH"
-          echo "$IOS_PROVISION_PROFILE_BASE64" | base64 --decode > "$APP_PROFILE_PATH"
 
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
@@ -126,8 +127,25 @@ jobs:
           security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain
 
           mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
-          UUID="$(/usr/libexec/PlistBuddy -c 'Print UUID' /dev/stdin <<< "$(security cms -D -i "$APP_PROFILE_PATH")")"
-          cp "$APP_PROFILE_PATH" "$HOME/Library/MobileDevice/Provisioning Profiles/${UUID}.mobileprovision"
+          install_profile() {
+            local name="$1"
+            local b64="$2"
+            if [ -z "$b64" ]; then
+              echo "Missing provisioning profile secret for $name" >&2
+              exit 1
+            fi
+            local profile="$RUNNER_TEMP/${name}.mobileprovision"
+            echo "$b64" | base64 --decode > "$profile"
+            local uuid
+            uuid="$(/usr/libexec/PlistBuddy -c 'Print UUID' /dev/stdin <<< "$(security cms -D -i "$profile")")"
+            cp "$profile" "$HOME/Library/MobileDevice/Provisioning Profiles/${uuid}.mobileprovision"
+            rm -f "$profile"
+            echo "Installed profile $name ($uuid)"
+          }
+          install_profile app "$IOS_PROVISION_PROFILE_BASE64"
+          install_profile widgets "$IOS_WIDGETS_PROVISION_PROFILE_BASE64"
+          install_profile watch "$WATCH_PROVISION_PROFILE_BASE64"
+          install_profile watch_widgets "$WATCH_WIDGETS_PROVISION_PROFILE_BASE64"
 
       - name: Archive
         run: |
@@ -165,6 +183,12 @@ jobs:
             <dict>
               <key>com.ourhootshouse.parbuddy</key>
               <string>ParBuddy App Store</string>
+              <key>com.ourhootshouse.parbuddy.widgets</key>
+              <string>ParBuddy Widgets App Store</string>
+              <key>com.ourhootshouse.parbuddy.watchkitapp</key>
+              <string>ParBuddy Watch App Store</string>
+              <key>com.ourhootshouse.parbuddy.watchkitapp.widgets</key>
+              <string>ParBuddy Watch Widgets App Store</string>
             </dict>
           </dict>
           </plist>
@@ -173,6 +197,32 @@ jobs:
             -archivePath "$RUNNER_TEMP/ParBuddy.xcarchive" \
             -exportPath "$RUNNER_TEMP/export" \
             -exportOptionsPlist "$PLIST"
+
+      - name: Verify exported IPA contents
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, pathlib, plistlib, subprocess, tempfile, zipfile
+          root = pathlib.Path(os.environ['RUNNER_TEMP'])
+          ipa = next((root / 'export').glob('*.ipa'))
+          out = root / 'ipa-check'
+          with zipfile.ZipFile(ipa) as z:
+              z.extractall(out)
+          app = out / 'Payload' / 'ParBuddy.app'
+          expected = {
+              '.': 'com.ourhootshouse.parbuddy',
+              'PlugIns/ParBuddyWidgets.appex': 'com.ourhootshouse.parbuddy.widgets',
+              'Watch/ParBuddyWatch.app': 'com.ourhootshouse.parbuddy.watchkitapp',
+              'Watch/ParBuddyWatch.app/PlugIns/ParBuddyWatchWidgets.appex': 'com.ourhootshouse.parbuddy.watchkitapp.widgets',
+          }
+          for rel, bundle_id in expected.items():
+              bundle = app / rel
+              info = plistlib.loads((bundle / 'Info.plist').read_bytes())
+              assert info['CFBundleIdentifier'] == bundle_id, (rel, info['CFBundleIdentifier'])
+              assert (bundle / 'embedded.mobileprovision').exists(), f'{rel}: missing provisioning profile'
+              subprocess.run(['codesign', '--verify', '--strict', str(bundle)], check=True)
+              print(f"Verified IPA bundle: {bundle_id} version {info['CFBundleShortVersionString']} build {info['CFBundleVersion']} at {rel}")
+          PY
 
       - name: Upload to App Store Connect
         env:

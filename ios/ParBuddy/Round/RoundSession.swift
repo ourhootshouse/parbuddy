@@ -109,6 +109,8 @@ final class RoundSession: ObservableObject {
         }
         startLocationPump()
         refreshPreviewSnapshot()
+        bindWatchCallbacks()
+        syncExtensions(force: true)
     }
 
     private static let glassesModeKey = "parbuddy.glassesHUDMode"
@@ -229,6 +231,7 @@ final class RoundSession: ObservableObject {
         scorePrompt.clear()
         syncPromptPublished()
         advance = HoleAdvanceEngine(currentHole: startHole, holeCount: teed.holes.count, holeOrder: order)
+        OfflineCourseManager.shared.cacheCourse(course)
         persist()
         location.start()
         applyIdleTimer()
@@ -271,6 +274,7 @@ final class RoundSession: ObservableObject {
         layupOptions = []
         location.stop()
         applyIdleTimer()
+        syncExtensions(force: true)
     }
 
     @discardableResult
@@ -287,7 +291,10 @@ final class RoundSession: ObservableObject {
     private func performHistoryDeletion(ids: Set<UUID>?) -> Bool {
         let before = store.loadRounds()
         let deleting = before.filter { ids?.contains($0.id) ?? true }
-        defer { history = store.loadRounds() }
+        defer {
+            history = store.loadRounds()
+            syncExtensions(force: true)
+        }
         store.retryPendingDeletionCleanup()
         do {
             let remaining = try store.deleteHistory(ids: ids, activeRound: round)
@@ -332,6 +339,7 @@ final class RoundSession: ObservableObject {
         refreshSmartYardages()
         Task { await loadSmartCourseData(forceConditions: true) }
         wakeHUD()
+        syncExtensions(force: true)
     }
 
     func stepHole(_ delta: Int) {
@@ -835,6 +843,9 @@ final class RoundSession: ObservableObject {
         if !hudSleeping {
             Task { await pushHUD() }
         }
+        if round != nil {
+            syncExtensions(force: false)
+        }
     }
 
     private func pushHUD() async {
@@ -875,6 +886,44 @@ final class RoundSession: ObservableObject {
 
     func persist() {
         store.saveActiveRound(round)
+        syncExtensions(force: false)
+    }
+
+    private func syncExtensions(force: Bool) {
+        LiveActivityManager.shared.sync(round: round, yardage: yardage, history: history, force: force)
+        PhoneWatchBridge.shared.pushRound(round, yardage: yardage, force: force)
+    }
+
+    private func bindWatchCallbacks() {
+        let bridge = PhoneWatchBridge.shared
+        bridge.onSaveScore = { [weak self] roundId, holeNumber, strokes, putts in
+            self?.applyWatchScore(roundId: roundId, hole: holeNumber, strokes: strokes, putts: putts)
+        }
+        bridge.onChangeHole = { [weak self] roundId, holeNumber in
+            self?.applyWatchHoleChange(roundId: roundId, hole: holeNumber)
+        }
+        bridge.onRequestSync = { [weak self] in
+            self?.syncExtensions(force: true)
+        }
+    }
+
+    func applyWatchScore(roundId: String, hole: Int, strokes: Int, putts: Int?) {
+        guard let round, round.id.uuidString == roundId else { return }
+        updateScore(hole: hole) { entry in
+            entry.strokes = strokes
+            if let putts { entry.putts = putts }
+        }
+        if let updated = self.round, updated.resolvedSettings.shareLiveWithFriends,
+           let h = self.hole(number: hole) {
+            SocialStore.shared.syncHoleScore(round: updated, hole: hole, par: h.par, strokes: strokes)
+        }
+        syncExtensions(force: true)
+    }
+
+    func applyWatchHoleChange(roundId: String, hole: Int) {
+        guard let round, round.id.uuidString == roundId else { return }
+        guard round.currentHole != hole else { return }
+        setHole(hole)
     }
 
     func applyIdleTimer() {
@@ -924,6 +973,10 @@ final class RoundSession: ObservableObject {
             let fetched = await conditionsAPI.fetchHazards(near: round.course.location, radiusMeters: 1200)
             if !fetched.isEmpty {
                 courseHazards = fetched
+                OfflineCourseStore.shared.saveHazards(fetched, courseId: round.course.id)
+            } else if let cached = OfflineCourseStore.shared.loadHazards(courseId: round.course.id) {
+                // No signal: use the hazards saved with the offline course.
+                courseHazards = cached
             } else {
                 courseHazards = HazardMath.demoHazards(for: round.course)
             }

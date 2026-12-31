@@ -47,9 +47,39 @@ struct AppSettingsButton: View {
 
 struct AppDataSettingsCard: View {
     @ObservedObject var session: RoundSession
+    @ObservedObject private var offlineManager = OfflineCourseManager.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            NavigationLink {
+                DownloadedCoursesView()
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "arrow.down.circle")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(PBTheme.sage)
+                        .frame(width: 32, height: 32)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Downloaded Courses")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(PBTheme.ivory)
+                        Text(offlineManager.records.isEmpty
+                             ? "Save courses for no-signal play"
+                             : "\(offlineManager.records.count) saved · \(offlineManager.formattedTotalSize)")
+                            .font(.footnote)
+                            .foregroundStyle(PBTheme.mute)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(PBTheme.mute)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Divider()
             ShowIntroAgainButton()
             Divider()
             DeleteAllHistoryButton(session: session)

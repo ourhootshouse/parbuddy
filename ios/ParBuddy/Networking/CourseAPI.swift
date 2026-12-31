@@ -7,9 +7,14 @@ enum CourseAPIError: LocalizedError {
 
 struct CourseAPI {
     var baseURL: URL
+    var offlineStore: OfflineCourseStore
 
-    init(baseURL: URL = CourseAPI.defaultBaseURL) {
+    init(
+        baseURL: URL = CourseAPI.defaultBaseURL,
+        offlineStore: OfflineCourseStore = .shared
+    ) {
         self.baseURL = baseURL
+        self.offlineStore = offlineStore
     }
 
     static var defaultBaseURL: URL {
@@ -22,8 +27,9 @@ struct CourseAPI {
 
     func search(query: String) async -> [CourseSummary] {
         let bundled = bundledSummaries(matching: query)
+        let downloaded = offlineStore.listSummaries(matching: query)
         let remote = await remoteSearch(query: query)
-        return CourseSearch.merge(bundled: bundled, remote: remote)
+        return CourseSearch.merge(bundled: CourseSearch.merge(bundled: bundled, remote: downloaded), remote: remote)
     }
 
     func remoteSearch(query: String) async -> [CourseSummary] {
@@ -44,6 +50,22 @@ struct CourseAPI {
     }
 
     func course(id: String) async throws -> CourseDetail {
+        if let local = bundledCourse(id: id) { return local }
+        do {
+            let fresh = try await fetchFreshCourse(id: id)
+            if offlineStore.isDownloaded(id: id) {
+                _ = try? offlineStore.save(fresh)
+            }
+            return fresh
+        } catch {
+            if let cached = offlineStore.load(id: id) {
+                return cached
+            }
+            throw error
+        }
+    }
+
+    func fetchFreshCourse(id: String) async throws -> CourseDetail {
         if let local = bundledCourse(id: id) { return local }
         let url = baseURL.appendingPathComponent("v1/courses/\(id)")
         let (data, response) = try await URLSession.shared.data(from: url)
