@@ -199,7 +199,7 @@ enum ShotTracerProcessor {
         return renderer.image { ctx in
             base.draw(in: CGRect(origin: .zero, size: size))
             if progress > 0 {
-                drawBroadcastArc(arc, progress: progress, size: size, in: ctx.cgContext, offset: offset)
+                drawBroadcastArc(arc, progress: progress, size: size, in: ctx.cgContext)
             }
         }
     }

@@ -447,7 +447,7 @@ struct ClipDetailView: View {
         adjusting = false
         statusMessage = nil
         await export(arc: result.arc)
-        player?.seek(to: .zero)
+        await player?.seek(to: .zero)
         player?.play()
     }
 
