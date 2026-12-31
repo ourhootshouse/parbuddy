@@ -9,6 +9,7 @@ enum AppTab: Hashable {
 struct RootView: View {
     @StateObject private var session = RoundSession()
     @State private var tab: AppTab = .play
+    @ObservedObject private var diagnostics = PairingDiagnostics.shared
 
     var body: some View {
         Group {
@@ -34,6 +35,11 @@ struct RootView: View {
         .preferredColorScheme(.dark)
         .onOpenURL { url in
             Task { await session.handleOpenURL(url) }
+        }
+        .alert("Couldn't connect to your glasses", isPresented: $diagnostics.showFailureAlert, presenting: diagnostics.failure) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { failure in
+            Text(failure.message + "\n\nOpen Glasses Diagnostics in the Glasses tab or Settings to copy or share a report.")
         }
         .sheet(isPresented: $session.showPairingConfirmation) {
             PairingConfirmationSheet(session: session)

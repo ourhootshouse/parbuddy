@@ -64,6 +64,8 @@ targets:
         CFBundleDisplayName: ParBuddy
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        LSApplicationQueriesSchemes:
+          - fb-viewapp
         CFBundleURLTypes:
           - CFBundleTypeRole: Editor
             CFBundleURLName: "$(PRODUCT_BUNDLE_IDENTIFIER)"
