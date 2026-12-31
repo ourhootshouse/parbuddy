@@ -133,7 +133,6 @@ final class DiagnosticsUploader: ObservableObject {
     private var cancellables: Set<AnyCancellable> = []
     private var started = false
     private var lifecycleObservers: [NSObjectProtocol] = []
-    private var heartbeatCounter = 0
 
     init(
         diagnostics: PairingDiagnostics? = nil,
@@ -184,8 +183,12 @@ final class DiagnosticsUploader: ObservableObject {
     }
 
     func setRoundActive(glassesModeOn: Bool) {
+        let started = glassesModeOn && !roundActiveWithGlasses
         roundActiveWithGlasses = glassesModeOn
         updatePeriodicLoop()
+        if started, DiagnosticsUploadPolicy.sharingEnabled(defaults: defaults) {
+            Task { [weak self] in _ = await self?.upload(reason: .periodic, note: "glasses round started") }
+        }
     }
 
     private var periodicEligible: Bool { glassesTabVisible || roundActiveWithGlasses }
@@ -208,11 +211,10 @@ final class DiagnosticsUploader: ObservableObject {
 
     func periodicTick() async {
         guard periodicEligible else { return }
-        heartbeatCounter += 1
-        // Upload new events every tick; otherwise send a heartbeat every 3rd tick (about 6 minutes)
-        // so a quiet round still shows the app is running and what the glasses state is.
-        guard hasNewEvents || heartbeatCounter % 3 == 0 else { return }
-        _ = await upload(reason: .periodic, note: hasNewEvents ? nil : "heartbeat: no new glasses events")
+        // Upload every tick during an active glasses round, even with no new events, so a
+        // quiet or blank-HUD stretch still leaves a report showing the glasses state.
+        let fresh = hasNewEvents
+        _ = await upload(reason: .periodic, note: fresh ? nil : "heartbeat: no new glasses events")
     }
 
     var hasNewEvents: Bool {
