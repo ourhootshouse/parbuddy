@@ -52,12 +52,10 @@ struct GlassesDiagnosticsView: View {
                             switch result {
                             case .success(let id):
                                 sendResultTitle = "Sent to developer"
-                                sendResultMessage = "Report ID: \(id)
-Share this ID if you want to point out a specific report."
+                                sendResultMessage = "Report ID: \(id)\nShare this ID if you want to point out a specific report."
                             case .failure(let error):
                                 sendResultTitle = "Couldn't send"
-                                sendResultMessage = "\(error.localizedDescription)
-Check your internet connection and try again, or use Share to send the report yourself."
+                                sendResultMessage = "\(error.localizedDescription)\nCheck your internet connection and try again, or use Share to send the report yourself."
                             }
                             showSendResult = true
                         }
