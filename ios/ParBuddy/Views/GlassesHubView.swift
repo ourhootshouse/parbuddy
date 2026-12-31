@@ -19,7 +19,7 @@ struct GlassesHubView: View {
                     hardwareHero
                     GlassesStatusChecklistView(
                         glassesMode: session.glassesMode,
-                        glassesConnected: session.glassesConnected,
+                        glassesConnected: session.glasses.isConnected,
                         supportsDisplay: session.glasses.supportsDisplay
                     )
                     .padding(16)
