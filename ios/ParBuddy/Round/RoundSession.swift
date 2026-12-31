@@ -180,7 +180,7 @@ final class RoundSession: ObservableObject {
 
     func discardActiveRoundForUITests() {
         round = nil
-        store.saveActive(nil)
+        store.saveActiveRound(nil)
     }
 
     func sendLogsFromHUD() {
