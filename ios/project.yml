@@ -58,7 +58,6 @@ targets:
         com.apple.developer.associated-domains:
           - applinks:parbuddy.ourhootshouse.workers.dev
         com.apple.developer.networking.HotspotConfiguration: true
-        com.apple.developer.networking.wifi-info: true
     info:
       path: ParBuddy/Info.plist
       properties:
