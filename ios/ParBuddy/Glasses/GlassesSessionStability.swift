@@ -95,3 +95,41 @@ enum InputSourceKind: Equatable {
         }
     }
 }
+
+/// Safe fallback when the glasses keep ending the session.
+///
+/// Corey's Dec 31 evening logs (Inputs working for the first time) show the glasses ending
+/// the session every 10–30 s. Whether Inputs causes that is not proven, so when the session
+/// drops twice within about a minute ParBuddy stops using Inputs for the rest of the round:
+/// display-only, yardage HUD only, phone controls unchanged.
+struct GlassesDisplayOnlyFallback: Equatable {
+    static let window: TimeInterval = 60
+    static let dropThreshold = 2
+
+    private(set) var dropTimes: [Date] = []
+
+    /// Records a session the glasses ended. Returns true when display-only mode should start.
+    mutating func recordDrop(now: Date) -> Bool {
+        dropTimes.append(now)
+        dropTimes.removeAll { now.timeIntervalSince($0) > Self.window }
+        return dropTimes.count >= Self.dropThreshold
+    }
+
+    mutating func reset() {
+        dropTimes.removeAll()
+    }
+}
+
+/// The "Glasses controls (beta)" setting.
+enum GlassesControlsSetting {
+    static let key = "parbuddy.glassesControlsBeta"
+
+    /// Default on: glasses controls stay available until the golfer or the fallback turns them off.
+    static func isEnabled(defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: key) as? Bool ?? true
+    }
+
+    static func setEnabled(_ enabled: Bool, defaults: UserDefaults = .standard) {
+        defaults.set(enabled, forKey: key)
+    }
+}

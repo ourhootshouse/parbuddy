@@ -81,3 +81,38 @@ final class GlassesSessionStabilityTests: XCTestCase {
         XCTAssertEqual(mapper.action(for: .button(.action, .actionButton)), .scorePrompt)
     }
 }
+
+final class GlassesDisplayOnlyFallbackTests: XCTestCase {
+    func testTwoDropsWithinAMinuteTriggerDisplayOnly() {
+        var fallback = GlassesDisplayOnlyFallback()
+        let t0 = Date()
+        XCTAssertFalse(fallback.recordDrop(now: t0))
+        XCTAssertTrue(fallback.recordDrop(now: t0.addingTimeInterval(40)))
+    }
+
+    func testDropsMoreThanAMinuteApartDoNotTrigger() {
+        var fallback = GlassesDisplayOnlyFallback()
+        let t0 = Date()
+        XCTAssertFalse(fallback.recordDrop(now: t0))
+        XCTAssertFalse(fallback.recordDrop(now: t0.addingTimeInterval(75)))
+        XCTAssertTrue(fallback.recordDrop(now: t0.addingTimeInterval(100)))
+    }
+
+    func testResetClearsDropHistory() {
+        var fallback = GlassesDisplayOnlyFallback()
+        let t0 = Date()
+        _ = fallback.recordDrop(now: t0)
+        fallback.reset()
+        XCTAssertFalse(fallback.recordDrop(now: t0.addingTimeInterval(10)))
+    }
+
+    func testControlsSettingDefaultsOnAndPersists() {
+        let defaults = UserDefaults(suiteName: "glasses-controls-test")!
+        defaults.removePersistentDomain(forName: "glasses-controls-test")
+        XCTAssertTrue(GlassesControlsSetting.isEnabled(defaults: defaults))
+        GlassesControlsSetting.setEnabled(false, defaults: defaults)
+        XCTAssertFalse(GlassesControlsSetting.isEnabled(defaults: defaults))
+        GlassesControlsSetting.setEnabled(true, defaults: defaults)
+        XCTAssertTrue(GlassesControlsSetting.isEnabled(defaults: defaults))
+    }
+}

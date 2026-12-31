@@ -23,8 +23,14 @@ final class DATGlassesBridge: GlassesBridging {
     var onVoiceTrigger: (() -> Void)?
     var onHoleStep: ((Int) -> Void)?
     var onSendLogs: (() -> Void)?
+    /// Called when the glasses switch between controls and display-only mode.
+    var onControlsModeChange: ((_ controlsEnabled: Bool, _ automatic: Bool) -> Void)?
 
     private var session: DeviceSession?
+    private var controlsFallback = GlassesDisplayOnlyFallback()
+    /// Last yardage HUD the round sent, so display-only mode can keep distance up instead of a score prompt.
+    private var lastYardageSnapshot: HUDSnapshot?
+    var glassesControlsEnabled: Bool { GlassesControlsSetting.isEnabled() }
     private var display: Display?
     private var camera: Camera?
     private var inputs: Inputs?
@@ -281,6 +287,7 @@ final class DATGlassesBridge: GlassesBridging {
             statusText = "Glasses connected"
             return
         }
+        lastYardageSnapshot = snapshot
         desiredContent = .hud(snapshot, fallbackButtons: wantsFallbackButtons)
         scheduleDisplaySend(reason: "HUD update")
     }
@@ -291,6 +298,16 @@ final class DATGlassesBridge: GlassesBridging {
         }
         guard display != nil else {
             statusText = "Score H\(hole) · \(strokes)"
+            return
+        }
+        if !glassesControlsEnabled, lastYardageSnapshot == nil,
+           case .hud(let shown, _)? = lastVisibleContent, shown.scorePromptHole == nil {
+            lastYardageSnapshot = shown
+        }
+        if !glassesControlsEnabled, let yardage = lastYardageSnapshot {
+            // Display-only: the glasses keep showing distance; scoring happens on the phone.
+            desiredContent = .hud(yardage, fallbackButtons: wantsFallbackButtons)
+            scheduleDisplaySend(reason: "score prompt (display-only, showing yardage)")
             return
         }
         var snapshot = HUDSnapshot(
@@ -598,10 +615,16 @@ final class DATGlassesBridge: GlassesBridging {
             } else if GlassesInputGuard.isDuplicate(action: action, lastAction: lastPerformedAction, lastAt: lastPerformedAt, now: now) {
                 note = " [ignored: repeated too quickly]"
                 action = .none
-            } else if action == .scoreConfirm, !scorePromptShowing,
+            } else if action == .scoreConfirm,
                       case .select(let source) = input,
                       !GlassesInputGuard.selectMayOpenScoreEntry(source: InputSourceKind(source)) {
-                note = " [ignored: only the action button or a touchpad double-tap opens score entry]"
+                // Also while score entry is open: a stray band tap must not save a score.
+                note = scorePromptShowing
+                    ? " [ignored: only the action button or a touchpad double-tap confirms a score]"
+                    : " [ignored: only the action button or a touchpad double-tap opens score entry]"
+                action = .none
+            } else if case .scoreNudge = action, !scorePromptShowing {
+                note = " [ignored: score entry is not open, so this cannot change or open a score]"
                 action = .none
             }
         }
@@ -728,7 +751,7 @@ final class DATGlassesBridge: GlassesBridging {
         if let existing = session {
             if existing.state != .stopped {
                 // The session is alive; make sure inputs are attached (they can drop after a doff or resume).
-                if existing.state == .started, inputs == nil, inputsRetryPolicy.allowsAttach {
+                if existing.state == .started, inputs == nil, inputsRetryPolicy.allowsAttach, glassesControlsEnabled {
                     await attachInputs(on: existing, reason: "HUD refresh found inputs detached")
                 }
                 if existing.state == .started, let display, display.state == .stopped {
@@ -793,6 +816,7 @@ final class DATGlassesBridge: GlassesBridging {
                     if self.session === created {
                         self.clearSessionState()
                         self.reconnectPolicy.sessionEndedByDevice(now: Date())
+                        self.noteSessionDrop()
                         self.diag.log("Glasses session: waiting \(Int(self.reconnectPolicy.automaticRetryDelay(now: Date()).rounded()))s before restarting (backoff)")
                         self.scheduleReconnect()
                     }
@@ -863,6 +887,10 @@ final class DATGlassesBridge: GlassesBridging {
 
     private func attachInputs(on session: DeviceSession, reason: String) async {
         guard inputs == nil else { return }
+        guard glassesControlsEnabled else {
+            diag.setInputsStatus("Not attached (display-only mode; Glasses controls (beta) is off)")
+            return
+        }
         guard inputsRetryPolicy.allowsAttach else {
             diag.setInputsStatus("Not attached (input permission not granted for this app; using on-display buttons)")
             return
@@ -971,7 +999,7 @@ final class DATGlassesBridge: GlassesBridging {
     }
 
     private func scheduleInputsRetry(on session: DeviceSession) {
-        guard inputsRetryPolicy.allowsAttach else { return }
+        guard inputsRetryPolicy.allowsAttach, glassesControlsEnabled else { return }
         let attempt = max(1, inputsRetryPolicy.transientFailures)
         let delay = UInt64(attempt) * 2_000_000_000
         inputsRetryTask?.cancel()
@@ -1024,3 +1052,48 @@ final class DATGlassesBridge: GlassesBridging {
         }
     }
 }
+
+
+    // MARK: - Glasses controls (beta) and display-only fallback
+
+    private func noteSessionDrop() {
+        guard glassesControlsEnabled else { return }
+        guard isAnyGlassesDonned else {
+            diag.log("Glasses session ended while the glasses were off; not counting it toward display-only mode")
+            return
+        }
+        if controlsFallback.recordDrop(now: Date()) {
+            let drops = controlsFallback.dropTimes.count
+            setGlassesControls(enabled: false, reason: "the glasses ended the session \(drops) times within a minute", automatic: true)
+        } else {
+            diag.log("Glasses session drop 1 of \(GlassesDisplayOnlyFallback.dropThreshold) within a minute; glasses controls stay on")
+        }
+    }
+
+    /// Turns glasses controls on or off. Off = display-only: Inputs detached, yardage HUD only.
+    func setGlassesControls(enabled: Bool, reason: String, automatic: Bool) {
+        let wasEnabled = glassesControlsEnabled
+        GlassesControlsSetting.setEnabled(enabled)
+        controlsFallback.reset()
+        if enabled {
+            diag.log("Glasses mode switch: controls on (\(reason)); attaching inputs")
+            if let session, session.state == .started, inputs == nil {
+                inputsRetryPolicy.newSession()
+                Task { await self.attachInputs(on: session, reason: "glasses controls turned on") }
+            }
+        } else {
+            inputsRetryTask?.cancel()
+            inputsRetryTask = nil
+            detachInputs(reason: "display-only mode")
+            diag.log("Glasses mode switch: display-only (\(reason)); inputs detached, yardage HUD only, phone controls unchanged")
+            if let yardage = lastYardageSnapshot {
+                desiredContent = .hud(yardage, fallbackButtons: true)
+            }
+        }
+        // Inputs state changes which buttons the HUD shows; redraw the yardage.
+        shownContent = nil
+        scheduleDisplaySend(reason: enabled ? "glasses controls on" : "display-only mode")
+        if wasEnabled != enabled || automatic {
+            onControlsModeChange?(enabled, automatic)
+        }
+    }

@@ -31,6 +31,9 @@ struct AppSettingsButton: View {
                             DiagnosticsSharingToggle()
                                 .padding(16)
                                 .pbCard()
+                            GlassesControlsToggle(session: session)
+                                .padding(16)
+                                .pbCard()
                         }
                         .padding(18)
                     }
@@ -158,5 +161,30 @@ private struct HistoryDeletionErrorAlert: ViewModifier {
 extension View {
     func historyDeletionErrorAlert(message: Binding<String?>) -> some View {
         modifier(HistoryDeletionErrorAlert(message: message))
+    }
+}
+
+
+/// "Glasses controls (beta)": off keeps the glasses display-only (yardage HUD, phone controls).
+struct GlassesControlsToggle: View {
+    @ObservedObject var session: RoundSession
+
+    var body: some View {
+        Toggle(isOn: Binding(
+            get: { session.glassesControlsEnabled },
+            set: { session.setGlassesControlsEnabled($0) }
+        )) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Glasses controls (beta)")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(PBTheme.ivory)
+                Text(session.glassesControlsEnabled
+                     ? "Use the glasses and Neural Band to change holes and enter scores."
+                     : "Off: the glasses only show distance. Score and change holes on the phone.")
+                    .font(.footnote)
+                    .foregroundStyle(PBTheme.mute)
+            }
+        }
+        .accessibilityIdentifier("glassesControlsToggle")
     }
 }
