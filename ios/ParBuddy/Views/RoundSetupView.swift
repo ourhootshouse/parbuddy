@@ -195,6 +195,11 @@ struct RoundSetupView: View {
                     .labelsHidden()
                     .tint(PBTheme.primaryFill)
             }
+            SettingsRow(icon: "person.2.fill", title: "Share Live with Friends") {
+                Toggle("", isOn: $shareLiveWithFriends)
+                    .labelsHidden()
+                    .tint(PBTheme.emerald)
+            }
             Divider()
             GlassesDiagnosticsLink()
             Divider()
@@ -242,7 +247,8 @@ struct RoundSetupView: View {
                         distanceUnit: unit,
                         keepScreenOn: keepScreenOn,
                         glassesHUDMode: glassesMode,
-                        voiceYardageAnnouncements: voiceAnnouncements
+                        voiceYardageAnnouncements: voiceAnnouncements,
+                        shareLiveWithFriends: shareLiveWithFriends
                     )
                 )
                 session.startRound(course: course, setup: setup)

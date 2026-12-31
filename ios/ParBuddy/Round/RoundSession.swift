@@ -216,11 +216,13 @@ final class RoundSession: ObservableObject {
         refreshYardage()
         refreshPreviewSnapshot()
         wakeHUD()
+        SocialStore.shared.syncRoundStarted(round)
     }
 
     func finishRound() {
         guard var round else { return }
         round.endedAt = Date()
+        SocialStore.shared.syncRoundFinished(round)
         store.upsertHistory(round)
         store.saveActiveRound(nil)
         history = store.loadRounds()
@@ -333,12 +335,18 @@ final class RoundSession: ObservableObject {
             updateScore(hole: hole.number) { $0.strokes = strokes }
             persist()
             wakeHUD()
+            if let round {
+                SocialStore.shared.syncHoleScore(round: round, hole: hole.number, par: hole.par, strokes: strokes)
+            }
             return
         }
         updateScore(hole: confirmed.hole) { $0.strokes = confirmed.strokes }
         syncPromptPublished()
         persist()
         wakeHUD()
+        if let round, let h = hole(number: confirmed.hole) {
+            SocialStore.shared.syncHoleScore(round: round, hole: confirmed.hole, par: h.par, strokes: confirmed.strokes)
+        }
     }
 
     func beginScorePromptForCurrentHole() {

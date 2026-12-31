@@ -3,6 +3,7 @@ import { getGolfKitCourse, searchGolfKit } from "./golfkit";
 import { getOsmCourse, searchOsmCourses } from "./overpass";
 import { dataDeletionPage, homePage, mwdatCallbackPage, privacyPage, termsPage } from "./pages";
 import { clientKey, rateLimit } from "./rateLimit";
+import { handleSocialRoute, type SocialDeps } from "./social";
 import type { CourseDetail, CourseSummary, Env } from "./types";
 import { looksLikeGpsBreadcrumb, parseOptionalCoord, sanitizeCourseId, sanitizeQuery } from "./validate";
 
@@ -36,7 +37,6 @@ function edgeCache(): Cache | null {
 }
 
 function courseCacheKey(url: URL): Request {
-  // Avoid entries left by the previous search implementation, which cached upstream failures.
   const key = new URL(url.toString());
   key.searchParams.set("__parbuddy_cache", "2");
   return new Request(key.toString(), { method: "GET" });
@@ -144,101 +144,116 @@ function distanceKm(lat1: number, lon1: number, lat2: number, lon2: number): num
   return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
 }
 
-export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
-    const url = new URL(request.url);
+export async function handleRequest(
+  request: Request,
+  env: Env,
+  ctx?: ExecutionContext,
+  socialDeps?: SocialDeps,
+): Promise<Response> {
+  const url = new URL(request.url);
 
-    if (request.method === "OPTIONS") {
-      return new Response(null, {
-        headers: {
-          "access-control-allow-origin": "*",
-          "access-control-allow-methods": "GET, OPTIONS",
-          "access-control-allow-headers": "content-type",
-        },
-      });
-    }
+  if (request.method === "OPTIONS") {
+    return new Response(null, {
+      headers: {
+        "access-control-allow-origin": "*",
+        "access-control-allow-methods": "GET, POST, PATCH, DELETE, OPTIONS",
+        "access-control-allow-headers": "authorization, content-type, x-clip-meta, range",
+      },
+    });
+  }
 
-    // Apple fetches the AASA file directly; serve it before any method/rate-limit handling, with no redirect.
-    if (url.pathname === "/.well-known/apple-app-site-association" || url.pathname === "/apple-app-site-association") {
-      if (request.method !== "GET" && request.method !== "HEAD") {
-        return json({ error: "method_not_allowed" }, 405);
-      }
-      const body = JSON.stringify({
-        applinks: {
-          details: [
-            {
-              appIDs: ["35D764JJVH.com.ourhootshouse.parbuddy"],
-              components: [{ "/": "/mwdat/*", comment: "Meta Wearables Device Access Toolkit callbacks" }],
-            },
-          ],
-        },
-      });
-      return new Response(request.method === "HEAD" ? null : body, {
-        status: 200,
-        headers: { "content-type": "application/json", "cache-control": "public, max-age=3600" },
-      });
-    }
-
-    if (request.method !== "GET") {
-      let body: unknown = null;
-      try {
-        body = await request.clone().json();
-      } catch {
-        body = null;
-      }
-      if (looksLikeGpsBreadcrumb(body) || url.pathname.includes("gps") || url.pathname.includes("breadcrumb")) {
-        return json({ error: "gps_breadcrumbs_rejected", message: "ParBuddy computes yardages on-device. Continuous GPS uploads are not accepted." }, 405);
-      }
+  // Apple fetches the AASA file directly; serve it before any method/rate-limit handling, with no redirect.
+  if (url.pathname === "/.well-known/apple-app-site-association" || url.pathname === "/apple-app-site-association") {
+    if (request.method !== "GET" && request.method !== "HEAD") {
       return json({ error: "method_not_allowed" }, 405);
     }
+    const body = JSON.stringify({
+      applinks: {
+        details: [
+          {
+            appIDs: ["35D764JJVH.com.ourhootshouse.parbuddy"],
+            components: [
+              { "/": "/mwdat/*", comment: "Meta Wearables Device Access Toolkit callbacks" },
+              { "/": "/invite/*", comment: "ParBuddy friend invite links" },
+            ],
+          },
+        ],
+      },
+    });
+    return new Response(request.method === "HEAD" ? null : body, {
+      status: 200,
+      headers: { "content-type": "application/json", "cache-control": "public, max-age=3600" },
+    });
+  }
 
-    if (url.pathname === "/" || url.pathname === "") return html(homePage());
-    if (url.pathname === "/privacy") return html(privacyPage());
-    if (url.pathname === "/terms") return html(termsPage());
-    if (url.pathname === "/data-deletion") return html(dataDeletionPage());
-    if (url.pathname === "/health") return json({ ok: true, service: "parbuddy" });
-    if (url.pathname === "/mwdat/callback" || url.pathname.startsWith("/mwdat/")) return html(mwdatCallbackPage());
+  if (url.pathname === "/" || url.pathname === "") return html(homePage());
+  if (url.pathname === "/privacy") return html(privacyPage());
+  if (url.pathname === "/terms") return html(termsPage());
+  if (url.pathname === "/data-deletion") return html(dataDeletionPage());
+  if (url.pathname === "/health") return json({ ok: true, service: "parbuddy" });
+  if (url.pathname === "/mwdat/callback" || url.pathname.startsWith("/mwdat/")) return html(mwdatCallbackPage());
 
-    const limited = rateLimit(clientKey(request));
-    if (!limited.ok) {
-      return json({ error: "rate_limited" }, 429, { "retry-after": String(limited.retryAfterSec) });
+  const limited = rateLimit(clientKey(request));
+  if (!limited.ok) {
+    return json({ error: "rate_limited" }, 429, { "retry-after": String(limited.retryAfterSec) });
+  }
+
+  const socialResponse = await handleSocialRoute(request, env, ctx, socialDeps);
+  if (socialResponse) return socialResponse;
+
+  if (request.method !== "GET") {
+    let body: unknown = null;
+    try {
+      body = await request.clone().json();
+    } catch {
+      body = null;
     }
-
-    if (url.pathname === "/v1/courses") {
-      const qRaw = url.searchParams.get("q");
-      const query = qRaw == null || qRaw === "" ? "" : sanitizeQuery(qRaw);
-      if (qRaw && query == null) return json({ error: "invalid_query" }, 400);
-      const lat = parseOptionalCoord(url.searchParams.get("lat"), -90, 90);
-      const lon = parseOptionalCoord(url.searchParams.get("lon"), -180, 180);
-      if ((url.searchParams.has("lat") && lat == null) || (url.searchParams.has("lon") && lon == null)) {
-        return json({ error: "invalid_coordinates" }, 400);
-      }
-      const cacheKey = courseCacheKey(url);
-      let failed = false;
-      const courses = await cached(
-        cacheKey,
-        env,
-        () => searchCourses(env, query ?? "", () => { failed = true; }, lat, lon),
-        () => !failed,
-      );
-      return json(
-        { courses, attribution: "Demo maps, OpenStreetMap ODbL, optional GolfKit" },
-        200,
-        failed ? { "cache-control": "no-store" } : {},
-      );
+    if (looksLikeGpsBreadcrumb(body) || url.pathname.includes("gps") || url.pathname.includes("breadcrumb")) {
+      return json({ error: "gps_breadcrumbs_rejected", message: "ParBuddy computes yardages on-device. Continuous GPS uploads are not accepted." }, 405);
     }
+    return json({ error: "method_not_allowed" }, 405);
+  }
 
-    const courseMatch = /^\/v1\/courses\/([^/]+)$/.exec(url.pathname);
-    if (courseMatch) {
-      const id = sanitizeCourseId(courseMatch[1]);
-      if (!id) return json({ error: "invalid_course_id" }, 400);
-      const cacheKey = courseCacheKey(url);
-      let failed = false;
-      const course = await cached(cacheKey, env, () => loadCourse(env, id, () => { failed = true; }), () => !failed);
-      if (!course) return json({ error: "course_not_found" }, 404, failed ? { "cache-control": "no-store" } : {});
-      return json({ course: { ...course, summary: toSummary(course) } });
+  if (url.pathname === "/v1/courses") {
+    const qRaw = url.searchParams.get("q");
+    const query = qRaw == null || qRaw === "" ? "" : sanitizeQuery(qRaw);
+    if (qRaw && query == null) return json({ error: "invalid_query" }, 400);
+    const lat = parseOptionalCoord(url.searchParams.get("lat"), -90, 90);
+    const lon = parseOptionalCoord(url.searchParams.get("lon"), -180, 180);
+    if ((url.searchParams.has("lat") && lat == null) || (url.searchParams.has("lon") && lon == null)) {
+      return json({ error: "invalid_coordinates" }, 400);
     }
+    const cacheKey = courseCacheKey(url);
+    let failed = false;
+    const courses = await cached(
+      cacheKey,
+      env,
+      () => searchCourses(env, query ?? "", () => { failed = true; }, lat, lon),
+      () => !failed,
+    );
+    return json(
+      { courses, attribution: "Demo maps, OpenStreetMap ODbL, optional GolfKit" },
+      200,
+      failed ? { "cache-control": "no-store" } : {},
+    );
+  }
 
-    return json({ error: "not_found" }, 404);
+  const courseMatch = /^\/v1\/courses\/([^/]+)$/.exec(url.pathname);
+  if (courseMatch) {
+    const id = sanitizeCourseId(courseMatch[1]);
+    if (!id) return json({ error: "invalid_course_id" }, 400);
+    const cacheKey = courseCacheKey(url);
+    let failed = false;
+    const course = await cached(cacheKey, env, () => loadCourse(env, id, () => { failed = true; }), () => !failed);
+    if (!course) return json({ error: "course_not_found" }, 404, failed ? { "cache-control": "no-store" } : {});
+    return json({ course: { ...course, summary: toSummary(course) } });
+  }
+
+  return json({ error: "not_found" }, 404);
+}
+
+export default {
+  fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
+    return handleRequest(request, env, ctx);
   },
 };

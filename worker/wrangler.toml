@@ -3,5 +3,23 @@ main = "src/index.ts"
 compatibility_date = "2026-12-30"
 workers_dev = true
 
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true
+
 [vars]
+APNS_TEAM_ID = "35D764JJVH"
+APNS_BUNDLE_ID = "com.ourhootshouse.parbuddy"
 # Optional GolfKit key is a Worker secret: wrangler secret put GOLFKIT_API_KEY
+# Push delivery secrets: wrangler secret put APNS_KEY && wrangler secret put APNS_KEY_ID
+
+[[d1_databases]]
+binding = "DB"
+database_name = "parbuddy-db"
+database_id = "863be691-47b1-4f6f-988c-c5ae32ee6b6c"
+
+[[r2_buckets]]
+binding = "CLIPS"
+bucket_name = "parbuddy-clips"

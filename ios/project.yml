@@ -55,6 +55,9 @@ targets:
     entitlements:
       path: ParBuddy/ParBuddy.entitlements
       properties:
+        aps-environment: production
+        com.apple.developer.applesignin:
+          - Default
         com.apple.developer.associated-domains:
           - applinks:parbuddy.ourhootshouse.workers.dev
         com.apple.developer.networking.HotspotConfiguration: true

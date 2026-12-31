@@ -196,6 +196,7 @@ struct RoundSettings: Codable, Hashable, Sendable {
     var keepScreenOn: Bool = true
     var glassesHUDMode: GlassesHUDMode = .simulated
     var voiceYardageAnnouncements: Bool = true
+    var shareLiveWithFriends: Bool = true
 
     init(
         trackPutts: Bool = true,
@@ -205,7 +206,8 @@ struct RoundSettings: Codable, Hashable, Sendable {
         distanceUnit: DistanceUnit = .yards,
         keepScreenOn: Bool = true,
         glassesHUDMode: GlassesHUDMode = .simulated,
-        voiceYardageAnnouncements: Bool = true
+        voiceYardageAnnouncements: Bool = true,
+        shareLiveWithFriends: Bool = true
     ) {
         self.trackPutts = trackPutts
         self.trackFIR = trackFIR
@@ -215,6 +217,7 @@ struct RoundSettings: Codable, Hashable, Sendable {
         self.keepScreenOn = keepScreenOn
         self.glassesHUDMode = glassesHUDMode
         self.voiceYardageAnnouncements = voiceYardageAnnouncements
+        self.shareLiveWithFriends = shareLiveWithFriends
     }
 
     init(from decoder: Decoder) throws {
@@ -227,6 +230,7 @@ struct RoundSettings: Codable, Hashable, Sendable {
         keepScreenOn = try container.decodeIfPresent(Bool.self, forKey: .keepScreenOn) ?? true
         glassesHUDMode = try container.decodeIfPresent(GlassesHUDMode.self, forKey: .glassesHUDMode) ?? .simulated
         voiceYardageAnnouncements = try container.decodeIfPresent(Bool.self, forKey: .voiceYardageAnnouncements) ?? true
+        shareLiveWithFriends = try container.decodeIfPresent(Bool.self, forKey: .shareLiveWithFriends) ?? true
     }
 }
 
