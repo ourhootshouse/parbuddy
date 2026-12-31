@@ -24,6 +24,18 @@ struct GlassesHubView: View {
                     previewControls
                     voiceAndPOVCard
                     simulateCard
+                    if diagnostics.inputsPermissionDenied {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Glasses controls")
+                                .font(.system(size: 16, weight: .bold))
+                                .foregroundStyle(PBTheme.ivory)
+                            Text("Meta hasn't given ParBuddy permission to read swipes and button presses directly from the glasses. There is no Allow prompt for this on the iPhone or in Meta AI: the Inputs capability has to be turned on for ParBuddy in the Meta Wearables Developer Center. Until then, use the Prev hole, Score, Next hole, and Voice buttons shown on the glasses display. Swipe to move between them and double-tap to choose.")
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(PBTheme.amber)
+                        }
+                        .padding(14)
+                        .pbCard()
+                    }
                     pairCard
                     GlassesDiagnosticsLink()
                         .padding(16)

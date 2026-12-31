@@ -33,7 +33,19 @@ final class DATGlassesBridge: GlassesBridging {
     private var inputsErrorToken: AnyListenerToken?
     private var inputsGeneration = 0
     private var inputsRetryTask: Task<Void, Never>?
-    private var inputsRetryAttempt = 0
+    private var inputsRetryPolicy = GlassesInputsRetryPolicy()
+    private var displayStateToken: AnyListenerToken?
+    private var displayGeneration = 0
+    private var displayRecoveryTask: Task<Void, Never>?
+    private var displayRecoveryAttempts = 0
+    /// What the round wants on the glasses, so it can be re-pushed after a display restart.
+    private var desiredContent: GlassesDisplayContent?
+    /// What the glasses are actually showing (nil = unknown, force a send).
+    private var shownContent: GlassesDisplayContent?
+    private var lastDisplaySend: Date?
+    private var displaySendTask: Task<Void, Never>?
+    private var displaySendPending = false
+    private var inputsPermissionDenied = false
     private var inputEventCount = 0
     private var sessionPaused = false
     private var captureShortPressTask: Task<Void, Never>?
@@ -242,39 +254,45 @@ final class DATGlassesBridge: GlassesBridging {
         if display == nil {
             try? await startSession()
         }
-        guard let display else {
+        guard display != nil else {
             statusText = "Glasses connected"
             return
         }
-        do {
-            try await display.send(HUDLayout.yardage(snapshot, fallback: displayFallback))
-            isConnected = true
-            supportsDisplay = true
-        } catch {
-            statusText = error.localizedDescription
-        }
+        desiredContent = .hud(snapshot, fallbackButtons: wantsFallbackButtons)
+        scheduleDisplaySend(reason: "HUD update")
     }
 
     func sendScorePrompt(hole: Int, par: Int, strokes: Int) async {
         if display == nil {
             try? await startSession()
         }
-        guard let display else {
+        guard display != nil else {
             statusText = "Score H\(hole) · \(strokes)"
             return
         }
-        do {
-            try await display.send(HUDLayout.scorePrompt(hole: hole, par: par, strokes: strokes, fallback: displayFallback))
-            statusText = "Score H\(hole) · \(strokes)"
-        } catch {
-            statusText = error.localizedDescription
-        }
+        var snapshot = HUDSnapshot(
+            hole: hole, par: par, center: "", back: "", front: "", toPar: "",
+            recording: false, sleeping: false, gpsWarning: false
+        )
+        snapshot.scorePromptHole = hole
+        snapshot.scorePromptPar = par
+        snapshot.scorePromptStrokes = strokes
+        desiredContent = .hud(snapshot, fallbackButtons: wantsFallbackButtons)
+        statusText = "Score H\(hole) · \(strokes)"
+        scheduleDisplaySend(reason: "score prompt")
     }
 
     /// Display buttons work independently of the beta Inputs capability.
     /// Show them only while the Inputs capability is unavailable or inactive.
+    private var inputsActive: Bool {
+        if let inputs, inputs.state == .active { return true }
+        return false
+    }
+
+    private var wantsFallbackButtons: Bool { !inputsActive }
+
     private var displayFallback: HUDFallback? {
-        if let inputs, inputs.state == .active { return nil }
+        guard wantsFallbackButtons else { return nil }
         return HUDFallback { [weak self] action in
             Task { @MainActor in
                 guard let self else { return }
@@ -285,12 +303,143 @@ final class DATGlassesBridge: GlassesBridging {
     }
 
     func sleepHUD() async {
-        guard let display else { return }
-        try? await display.send(HUDLayout.yardage(HUDSnapshot(
-            hole: 0, par: 0, center: "", back: "", front: "", toPar: "",
-            recording: false, sleeping: true, gpsWarning: false
-        )))
-        try? await display.clearDisplay()
+        guard display != nil else { return }
+        guard GlassesDisplayPolicy.allowsSleepClear(inputsActive: inputsActive) else {
+            // Clearing the display also removes the on-display buttons, and without
+            // inputs nothing on the glasses could wake the HUD again.
+            if shownContent != .cleared {
+                diag.log("Glasses display: keeping the HUD visible instead of sleeping it (glasses inputs inactive, on-display buttons are the only controls)")
+            }
+            return
+        }
+        desiredContent = .cleared
+        scheduleDisplaySend(reason: "sleep")
+    }
+
+    /// Coalesces bursts of HUD updates and spaces sends at least `minimumSendInterval` apart.
+    private func scheduleDisplaySend(reason: String) {
+        guard display != nil else { return }
+        displaySendPending = true
+        guard displaySendTask == nil else { return }
+        displaySendTask = Task { [weak self] in
+            while let self, self.displaySendPending {
+                let delay = GlassesDisplayPolicy.delayBeforeSend(lastSend: self.lastDisplaySend, now: Date())
+                if delay > 0 {
+                    try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                }
+                guard !Task.isCancelled else { return }
+                self.displaySendPending = false
+                await self.flushDisplaySend(reason: reason)
+            }
+            self?.displaySendTask = nil
+        }
+    }
+
+    private func flushDisplaySend(reason: String) async {
+        guard let display, let desired = desiredContent else { return }
+        // The fallback buttons depend on whether inputs are active right now.
+        let content: GlassesDisplayContent
+        switch desired {
+        case .hud(var snapshot, _):
+            if snapshot.sleeping, !GlassesDisplayPolicy.allowsSleepClear(inputsActive: inputsActive) {
+                snapshot.sleeping = false
+            }
+            content = snapshot.sleeping ? .cleared : .hud(snapshot, fallbackButtons: wantsFallbackButtons)
+        case .cleared:
+            content = .cleared
+        }
+        if content == .cleared, !GlassesDisplayPolicy.allowsSleepClear(inputsActive: inputsActive) {
+            return
+        }
+        guard GlassesDisplayPolicy.shouldSend(content, current: shownContent) else { return }
+        if display.state != .started {
+            diag.log("Glasses display: send deferred, display state \(display.state) (\(reason))")
+            if display.state == .stopped {
+                recoverDisplay(reason: "send while stopped")
+            }
+            return
+        }
+        do {
+            switch content {
+            case .hud(let snapshot, let fallback):
+                try await display.send(HUDLayout.yardage(snapshot, fallback: fallback ? displayFallback : nil))
+                isConnected = true
+                supportsDisplay = true
+            case .cleared:
+                try await display.send(HUDLayout.yardage(HUDSnapshot(
+                    hole: 0, par: 0, center: "", back: "", front: "", toPar: "",
+                    recording: false, sleeping: true, gpsWarning: false
+                )))
+                try await display.clearDisplay()
+                diag.log("Glasses display: HUD cleared for sleep")
+            }
+            shownContent = content
+            lastDisplaySend = Date()
+        } catch {
+            shownContent = nil
+            statusText = error.localizedDescription
+            diag.log("Glasses display: send failed (\(reason)): \(PairingDiagnosticsFormat.describe(error)); state \(display.state)")
+            recoverDisplay(reason: "send failed")
+        }
+    }
+
+    private func observeDisplay(_ cap: Display) {
+        displayGeneration += 1
+        let generation = displayGeneration
+        diag.log("Glasses display: attached; state \(cap.state)")
+        displayStateToken = cap.statePublisher.listen { [weak self] state in
+            Task { @MainActor in
+                guard let self, self.displayGeneration == generation else { return }
+                self.diag.log("Glasses display state: \(state)")
+                switch state {
+                case .started:
+                    self.displayRecoveryAttempts = 0
+                    self.shownContent = nil
+                    self.scheduleDisplaySend(reason: "display started")
+                case .stopped:
+                    self.shownContent = nil
+                    if self.session?.state == .started {
+                        self.recoverDisplay(reason: "display stopped")
+                    }
+                default:
+                    break
+                }
+            }
+        }
+    }
+
+    /// Restarts a stopped display and re-pushes the HUD the round wants.
+    private func recoverDisplay(reason: String) {
+        guard displayRecoveryTask == nil else { return }
+        guard let session, session.state == .started else { return }
+        guard displayRecoveryAttempts < 5 else {
+            diag.log("Glasses display: recovery limit reached (\(reason)); will retry on the next session start")
+            return
+        }
+        displayRecoveryAttempts += 1
+        let attempt = displayRecoveryAttempts
+        displayRecoveryTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(attempt) * 700_000_000)
+            guard let self else { return }
+            self.displayRecoveryTask = nil
+            guard let session = self.session, session.state == .started else { return }
+            self.diag.log("Glasses display: recovering (\(reason), attempt \(attempt)); state \(self.display.map { String(describing: $0.state) } ?? "none")")
+            if self.display == nil || self.display?.state == .stopped {
+                if self.display == nil {
+                    do {
+                        let cap = try session.addDisplay()
+                        self.display = cap
+                        self.observeDisplay(cap)
+                    } catch {
+                        self.diag.log("Glasses display: re-attach failed: \(PairingDiagnosticsFormat.describe(error))")
+                        return
+                    }
+                }
+                self.display?.start()
+            }
+            self.shownContent = nil
+            self.scheduleDisplaySend(reason: "display recovery")
+        }
     }
 
     func recordShotClip(to url: URL, seconds: TimeInterval, onFrame: ((Any) -> Void)?) async throws {
@@ -342,7 +491,7 @@ final class DATGlassesBridge: GlassesBridging {
 
     private func handleInput(_ event: InputEvent) {
         inputEventCount += 1
-        inputsRetryAttempt = 0
+        inputsRetryPolicy.recordActive()
         let input = GlassesInput(event)
         let action = inputMapper.action(for: input)
         diag.log("Glasses input #\(inputEventCount): \(input.logDescription) → \(action.logDescription)")
@@ -391,8 +540,11 @@ final class DATGlassesBridge: GlassesBridging {
         if let existing = session {
             if existing.state != .stopped {
                 // The session is alive; make sure inputs are attached (they can drop after a doff or resume).
-                if existing.state == .started, inputs == nil {
+                if existing.state == .started, inputs == nil, inputsRetryPolicy.allowsAttach {
                     await attachInputs(on: existing, reason: "HUD refresh found inputs detached")
+                }
+                if existing.state == .started, let display, display.state == .stopped {
+                    recoverDisplay(reason: "display stopped at refresh")
                 }
                 return
             }
@@ -410,6 +562,8 @@ final class DATGlassesBridge: GlassesBridging {
             throw error
         }
         session = created
+        inputsRetryPolicy.newSession()
+        displayRecoveryAttempts = 0
         let states = created.stateStream()
         let errors = created.errorStream()
         sessionErrorTask?.cancel()
@@ -430,6 +584,7 @@ final class DATGlassesBridge: GlassesBridging {
                 guard let self else { return }
                 guard self.session === created else { return }
                 self.diag.update(session: String(describing: state))
+                self.diag.log("Device session state: \(state)")
                 switch state {
                 case .started:
                     self.isConnected = true
@@ -464,7 +619,12 @@ final class DATGlassesBridge: GlassesBridging {
 
     private func clearSessionState() {
         detachInputs(reason: "session cleared")
+        displayGeneration += 1
+        displayStateToken = nil
+        displayRecoveryTask?.cancel()
+        displayRecoveryTask = nil
         display = nil
+        shownContent = nil
         session = nil
         sessionPaused = false
     }
@@ -476,13 +636,23 @@ final class DATGlassesBridge: GlassesBridging {
         if display == nil, displayCapable {
             do {
                 let cap = try session.addDisplay()
-                cap.start()
                 display = cap
+                observeDisplay(cap)
+                cap.start()
                 supportsDisplay = true
             } catch {
                 supportsDisplay = false
                 diag.log("Attaching glasses display failed: \(PairingDiagnosticsFormat.describe(error))")
             }
+        }
+        if let display, display.state == .stopped || display.state == .stopping {
+            diag.log("Glasses display: restarting after session \(restartInputs ? "resume" : "start"); state \(display.state)")
+            display.start()
+        }
+        if restartInputs {
+            // Beta capabilities may not resume properly; re-push the HUD once the display is up.
+            shownContent = nil
+            scheduleDisplaySend(reason: "session resumed")
         }
         registerDonListeners()
         if restartInputs, inputs != nil {
@@ -496,6 +666,10 @@ final class DATGlassesBridge: GlassesBridging {
 
     private func attachInputs(on session: DeviceSession, reason: String) async {
         guard inputs == nil else { return }
+        guard inputsRetryPolicy.allowsAttach else {
+            diag.setInputsStatus("Not attached (input permission not granted for this app; using on-display buttons)")
+            return
+        }
         guard session.state == .started else {
             diag.setInputsStatus("Not attached (session \(session.state))")
             return
@@ -509,7 +683,7 @@ final class DATGlassesBridge: GlassesBridging {
                 diag.recordInputsFailure("addInputs returned nil; the device session was not started")
                 diag.setInputsStatus("Failed: addInputs returned nil (\(reason))")
                 diag.log("Attaching glasses inputs returned nil (\(reason))")
-                scheduleInputsRetry(on: session)
+                if self.inputsRetryPolicy.recordFailure(.transient) { scheduleInputsRetry(on: session) }
                 return
             }
             inputs = attached
@@ -522,6 +696,16 @@ final class DATGlassesBridge: GlassesBridging {
                     guard let self, self.inputsGeneration == generation else { return }
                     self.diag.log("Glasses inputs state: \(state)")
                     self.diag.setInputsStatus("Attached; state \(state); events received \(self.inputEventCount)")
+                    if state == .active {
+                        self.inputsRetryPolicy.recordActive()
+                        if self.inputsPermissionDenied {
+                            self.inputsPermissionDenied = false
+                            self.diag.setInputsPermissionDenied(false)
+                        }
+                    }
+                    // Fallback buttons appear or disappear with the inputs state.
+                    self.shownContent = nil
+                    self.scheduleDisplaySend(reason: "inputs state \(state)")
                 }
             }
             inputsErrorToken = attached.errorPublisher.listen { [weak self] error in
@@ -530,8 +714,19 @@ final class DATGlassesBridge: GlassesBridging {
                     self.diag.recordInputsFailure("\(error) — \(error.description)")
                     self.diag.log("Glasses inputs error: \(error) — \(error.description)")
                     self.detachInputs(reason: "inputs error \(error)")
-                    if let current = self.session, current.state == .started {
+                    let failure: GlassesInputsFailure = error == .permissionDenied ? .permissionDenied : .transient
+                    let retry = self.inputsRetryPolicy.recordFailure(failure)
+                    if failure == .permissionDenied {
+                        self.inputsPermissionDenied = true
+                        self.diag.setInputsPermissionDenied(true)
+                        self.diag.log("Glasses inputs: permission denied means the Inputs capability is not enabled for ParBuddy in the Meta Wearables Developer Center; not retrying until a new session starts. On-display buttons stay available.")
+                    }
+                    // Buttons must be on the display now that inputs are unavailable.
+                    self.scheduleDisplaySend(reason: "inputs error")
+                    if retry, let current = self.session, current.state == .started {
                         self.scheduleInputsRetry(on: current)
+                    } else if !retry {
+                        self.diag.log("Glasses inputs: not retrying (\(failure == .permissionDenied ? "permission denied" : "retry limit reached")); on-display buttons stay available")
                     }
                 }
             }
@@ -544,7 +739,9 @@ final class DATGlassesBridge: GlassesBridging {
                 guard let self, self.inputsGeneration == generation else { return }
                 self.diag.log("Glasses input event stream ended (inputs removed, glasses doffed, or a terminal error)")
                 self.detachInputs(reason: "event stream ended")
-                if let current = self.session, current.state == .started, self.isAnyGlassesDonned {
+                self.scheduleDisplaySend(reason: "inputs ended")
+                if let current = self.session, current.state == .started, self.isAnyGlassesDonned,
+                   self.inputsRetryPolicy.recordFailure(.transient) {
                     self.scheduleInputsRetry(on: current)
                 }
             }
@@ -552,7 +749,7 @@ final class DATGlassesBridge: GlassesBridging {
             diag.recordInputsFailure(PairingDiagnosticsFormat.describe(error))
             diag.setInputsStatus("Failed: \(PairingDiagnosticsFormat.describe(error)) (\(reason))")
             diag.log("Attaching glasses inputs failed (\(reason)): \(PairingDiagnosticsFormat.describe(error))")
-            scheduleInputsRetry(on: session)
+            if inputsRetryPolicy.recordFailure(.transient) { scheduleInputsRetry(on: session) }
         }
     }
 
@@ -573,13 +770,9 @@ final class DATGlassesBridge: GlassesBridging {
     }
 
     private func scheduleInputsRetry(on session: DeviceSession) {
-        guard inputsRetryAttempt < 5 else {
-            diag.log("Glasses inputs retry limit reached; will retry when the session restarts or the glasses are worn again")
-            return
-        }
-        inputsRetryAttempt += 1
-        let attempt = inputsRetryAttempt
-        let delay = UInt64(attempt) * 1_500_000_000
+        guard inputsRetryPolicy.allowsAttach else { return }
+        let attempt = max(1, inputsRetryPolicy.transientFailures)
+        let delay = UInt64(attempt) * 2_000_000_000
         inputsRetryTask?.cancel()
         inputsRetryTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: delay)
@@ -616,9 +809,17 @@ final class DATGlassesBridge: GlassesBridging {
         diag.log("Glasses wear state: \(previous.map { String(describing: $0) } ?? "unknown") → \(state)")
         // Known SDK issue: inputs stop working after the glasses are taken off and put back on.
         if state == .donned, previous == .doffed, let session, session.state == .started {
-            detachInputs(reason: "glasses worn again")
-            inputsRetryAttempt = 0
-            Task { await self.attachInputs(on: session, reason: "glasses worn again") }
+            if inputsRetryPolicy.allowsAttach {
+                detachInputs(reason: "glasses worn again")
+                Task { await self.attachInputs(on: session, reason: "glasses worn again") }
+            }
+            // Re-push the HUD in case the display went idle while the glasses were off.
+            shownContent = nil
+            if let display, display.state == .stopped {
+                recoverDisplay(reason: "glasses worn again")
+            } else {
+                scheduleDisplaySend(reason: "glasses worn again")
+            }
         }
     }
 }
