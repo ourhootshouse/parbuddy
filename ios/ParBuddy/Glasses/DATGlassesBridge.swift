@@ -20,6 +20,7 @@ final class DATGlassesBridge: GlassesBridging {
     var onScoreNudge: ((Int) -> Void)?
     var onScoreConfirm: (() -> Void)?
     var onScorePrompt: (() -> Void)?
+    var onVoiceTrigger: (() -> Void)?
 
     private var session: DeviceSession?
     private var display: Display?
@@ -329,8 +330,13 @@ final class DATGlassesBridge: GlassesBridging {
             onScoreConfirm?()
         case .button:
             onScorePrompt?()
-        case .capture:
-            onCaptureGesture?()
+        case .capture(let pressType, _, _):
+            switch pressType {
+            case .hold, .doublePress:
+                onVoiceTrigger?()
+            default:
+                onCaptureGesture?()
+            }
         default:
             break
         }

@@ -13,6 +13,7 @@ struct ShotGalleryView: View {
     @State private var pickerItem: PhotosPickerItem?
     @State private var importing = false
     @State private var importError: String?
+    @State private var showRecap = false
 
     var body: some View {
         NavigationStack {
@@ -21,6 +22,18 @@ struct ShotGalleryView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         captureActions
+                        if let round = session.round, !round.clips.isEmpty {
+                            Button {
+                                PBHaptics.tap()
+                                showRecap = true
+                            } label: {
+                                Label("Build Round Recap Reel (\(round.clips.count) clips)", systemImage: "film.stack")
+                                    .font(.system(size: 15, weight: .bold))
+                                    .foregroundStyle(PBTheme.ivory)
+                                    .frame(maxWidth: .infinity, minHeight: 46)
+                            }
+                            .buttonStyle(PBSecondaryButtonStyle())
+                        }
                         if (session.round?.clips ?? []).isEmpty {
                             EmptyStateCard(
                                 icon: "video.fill",
@@ -40,6 +53,11 @@ struct ShotGalleryView: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
             .sheet(item: $selected) { clip in
                 ClipDetailView(session: session, clip: clip)
+            }
+            .sheet(isPresented: $showRecap) {
+                if let round = session.round {
+                    RoundRecapView(session: session, round: round)
+                }
             }
             .fullScreenCover(isPresented: $showCamera) {
                 SlowMoCameraView { url in
@@ -599,7 +617,8 @@ struct ClipDetailView: View {
             landing: manualLanding,
             trackedPoints: trackedPoints,
             config: shapeConfig,
-            aspectRatio: aspectRatio
+            aspectRatio: aspectRatio,
+            perspective: clip.isPOV == true ? .pov : .downTheLine
         )
         previewCurve = curve
         previewArc = curve.bezierSummary
@@ -633,7 +652,7 @@ struct ClipDetailView: View {
         defer { tracing = false }
         let url = session.store.clipURL(fileName: clip.fileName)
         let result = await withTimeout(seconds: 20) {
-            await ShotTracerProcessor.process(video: url, config: shapeConfig)
+            await ShotTracerProcessor.process(video: url, config: shapeConfig, perspective: clip.isPOV == true ? .pov : .downTheLine)
         }
         guard let result else {
             await enterManualBallMode(message: "Tracing took too long. Tap the ball and pick shot shape.", addressTime: 0)

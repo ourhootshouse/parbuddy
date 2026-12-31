@@ -35,25 +35,37 @@ struct TracerResult: Sendable {
 enum ShotTracerProcessor {
     static func process(
         video url: URL,
-        config: ShotShapeConfig = ShotShapeConfig.loadSaved()
+        config: ShotShapeConfig = ShotShapeConfig.loadSaved(),
+        perspective: TracerCameraPerspective = .downTheLine
     ) async -> TracerResult? {
         let deadline = Date().addingTimeInterval(18)
         let size = await orientedVideoSize(for: url)
         let aspect = size.height > 0 ? Double(size.width / size.height) : (9.0 / 16.0)
+        let defaultBallY = perspective == .pov ? 0.78 : 0.72
+        let defaultHorizonY = perspective == .pov ? 0.38 : 0.46
+        let manualHint = perspective == .pov
+            ? "POV clip — tap the ball or pick a shot shape."
+            : "Couldn't find the ball automatically. Tap the ball."
 
         guard let detection = await ShotTracerDetector.analyze(video: url, deadline: deadline) else {
-            let fallbackBall = TracePoint(x: 0.50, y: 0.72, t: 0)
-            let curve = ShotTracerPhysics.fit(ball: fallbackBall, horizonY: 0.46, config: config, aspectRatio: aspect)
+            let fallbackBall = TracePoint(x: 0.50, y: defaultBallY, t: 0)
+            let curve = ShotTracerPhysics.fit(
+                ball: fallbackBall,
+                horizonY: defaultHorizonY,
+                config: config,
+                aspectRatio: aspect,
+                perspective: perspective
+            )
             return TracerResult(
                 arc: curve.bezierSummary,
                 curve: curve,
                 impactTime: 0.5,
                 addressTime: 0.0,
-                horizonY: 0.46,
+                horizonY: defaultHorizonY,
                 trackedPoints: [],
                 confidence: 0,
                 needsManualBall: true,
-                message: "Couldn't find the ball automatically. Tap the ball.",
+                message: manualHint,
                 stabilization: [],
                 videoSize: size
             )
@@ -69,9 +81,10 @@ enum ShotTracerProcessor {
             horizonY: detection.horizonY,
             trackedPoints: detection.trackedPoints,
             config: config,
-            aspectRatio: aspect
+            aspectRatio: aspect,
+            perspective: perspective
         )
-        let needsManual = detection.confidence < 0.45
+        let needsManual = detection.confidence < (perspective == .pov ? 0.55 : 0.45)
         return TracerResult(
             arc: curve.bezierSummary,
             curve: curve,
@@ -81,7 +94,7 @@ enum ShotTracerProcessor {
             trackedPoints: detection.trackedPoints,
             confidence: detection.confidence,
             needsManualBall: needsManual,
-            message: needsManual ? "Couldn't find the ball automatically. Tap the ball." : nil,
+            message: needsManual ? manualHint : nil,
             stabilization: stabilization,
             videoSize: size
         )

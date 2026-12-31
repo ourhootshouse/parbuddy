@@ -4,6 +4,7 @@ struct ScorecardView: View {
     @ObservedObject var session: RoundSession
     var historicalRound: GolfRound? = nil
     @Environment(\.dismiss) private var dismiss
+    @State private var showRecap = false
 
     init(session: RoundSession, round: GolfRound? = nil) {
         self.session = session
@@ -42,6 +43,11 @@ struct ScorecardView: View {
                                     played: played
                                 )
                             }
+                            if !round.clips.isEmpty {
+                                PrimaryCTA(title: "Round Recap Reel (\(round.clips.count) clips)", icon: "film.stack") {
+                                    showRecap = true
+                                }
+                            }
                             legend
                         }
                         .padding(18)
@@ -50,6 +56,11 @@ struct ScorecardView: View {
             }
             .navigationTitle("Scorecard")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+            .sheet(isPresented: $showRecap) {
+                if let round {
+                    RoundRecapView(session: session, round: round)
+                }
+            }
         }
     }
 

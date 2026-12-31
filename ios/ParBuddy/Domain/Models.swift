@@ -93,12 +93,29 @@ struct HoleScore: Codable, Hashable, Sendable {
     var penalties: Int? = nil
 }
 
+struct ShotMarker: Codable, Hashable, Sendable, Identifiable {
+    var id: UUID
+    var hole: Int
+    var club: String
+    var coordinate: LatLon?
+    var createdAt: Date
+}
+
+enum TracerCameraPerspective: String, Codable, Hashable, Sendable {
+    case downTheLine
+    case pov
+}
+
 struct ShotClip: Codable, Hashable, Sendable, Identifiable {
     var id: UUID
     var hole: Int
     var createdAt: Date
     var fileName: String
     var tracerFileName: String?
+    var club: String? = nil
+    var source: ShotCaptureSource? = nil
+    var isPOV: Bool? = nil
+    var estimatedYards: Int? = nil
 }
 
 enum DistanceUnit: String, Codable, Sendable, CaseIterable, Identifiable {
@@ -279,6 +296,7 @@ struct GolfRound: Codable, Hashable, Sendable, Identifiable {
     var clips: [ShotClip]
     var holeOrder: [Int]? = nil
     var settings: RoundSettings? = nil
+    var shotMarkers: [ShotMarker]? = nil
 
     var teeName: String {
         course.tees.first(where: { $0.id == teeId })?.name ?? teeId
@@ -327,6 +345,7 @@ struct HUDSnapshot: Equatable, Sendable {
     var scorePromptPar: Int? = nil
     var scorePromptStrokes: Int? = nil
     var unit: DistanceUnit = .yards
+    var toast: String? = nil
 }
 
 enum HUDPreviewMode: String, CaseIterable, Identifiable, Sendable {
@@ -345,7 +364,7 @@ enum HUDPreviewMode: String, CaseIterable, Identifiable, Sendable {
     static let `default`: HUDPreviewMode = .throughTheLens
 }
 
-enum ShotCaptureSource: String, Sendable {
+enum ShotCaptureSource: String, Codable, Hashable, Sendable {
     case iPhoneCamera
     case photosLibrary
     case metaGlasses

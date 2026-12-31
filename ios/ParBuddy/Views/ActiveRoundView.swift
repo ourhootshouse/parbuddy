@@ -17,6 +17,16 @@ struct ActiveRoundView: View {
                 VStack(spacing: 0) {
                     topBar(round: round, hole: hole)
                     Spacer()
+                    if let toast = session.hudToast {
+                        Text(toast)
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(PBTheme.ivory)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .overlay(Capsule().stroke(PBTheme.sage.opacity(0.45), lineWidth: 1))
+                            .padding(.bottom, 8)
+                    }
                     HStack(alignment: .bottom, spacing: 12) {
                         yardageModule
                         Spacer()
@@ -163,6 +173,13 @@ struct ActiveRoundView: View {
             }
             dockButton("Card", icon: "list.clipboard.fill", fill: PBTheme.interactive) {
                 showScorecard = true
+            }
+            dockButton(
+                session.voiceController.state == .listeningCommand ? "Listen" : "Voice",
+                icon: session.voiceController.state.isActive ? "mic.fill" : "mic",
+                fill: session.voiceController.state.isActive ? PBTheme.sage.opacity(0.32) : PBTheme.interactive
+            ) {
+                session.triggerPushToTalk()
             }
             dockButton("Speak", icon: "speaker.wave.2.fill", fill: PBTheme.interactive) {
                 session.speakYardage()

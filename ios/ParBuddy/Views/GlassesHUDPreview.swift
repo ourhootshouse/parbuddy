@@ -140,8 +140,10 @@ struct OpticalHUDOverlay: View {
                 hudLine(symbol: "▲", value: cleaned(snapshot.back), color: PBTheme.backGreen, hero: false)
                 hudLine(symbol: "●", value: snapshot.center, color: PBTheme.amber, hero: true)
                 hudLine(symbol: "▼", value: cleaned(snapshot.front), color: PBTheme.coral, hero: false)
-                if snapshot.recording {
-                    glowText("● REC", size: 11, weight: .bold, color: PBTheme.coral)
+                if let toast = snapshot.toast, !toast.isEmpty {
+                    glowText(toast, size: 11, weight: .bold, color: PBTheme.backGreen)
+                } else if snapshot.recording {
+                    glowText("● REC POV", size: 11, weight: .bold, color: PBTheme.coral)
                 } else if snapshot.gpsWarning {
                     glowText("GPS weak", size: 11, weight: .bold, color: PBTheme.amber)
                 }
