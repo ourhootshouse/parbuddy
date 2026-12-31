@@ -78,6 +78,16 @@ struct RootView: View {
                     IntroView(state: intro)
                 }
         }
+        .onAppear {
+            DiagnosticsUploader.shared.start()
+            DiagnosticsUploader.shared.setRoundActive(glassesModeOn: session.round != nil && session.glassesMode != .off)
+        }
+        .onChange(of: session.round?.id) { _, _ in
+            DiagnosticsUploader.shared.setRoundActive(glassesModeOn: session.round != nil && session.glassesMode != .off)
+        }
+        .onChange(of: session.glassesMode) { _, _ in
+            DiagnosticsUploader.shared.setRoundActive(glassesModeOn: session.round != nil && session.glassesMode != .off)
+        }
         .task {
             // Give the root view time to appear before presenting the first-launch sheet.
             try? await Task.sleep(nanoseconds: 350_000_000)
