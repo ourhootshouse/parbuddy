@@ -125,6 +125,8 @@ struct GroupPlaySetupCard: View {
                     Text("HCP")
                         .font(.system(size: 12, weight: .heavy))
                         .foregroundStyle(PBTheme.mute)
+                        .fixedSize()
+                        .lineLimit(1)
                     TextField("0", value: player.handicap, format: .number)
                         .keyboardType(.numbersAndPunctuation)
                         .font(.pbNumber(15, weight: .bold))

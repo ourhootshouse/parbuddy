@@ -107,6 +107,7 @@ struct ActiveRoundView: View {
         }
         .confirmationDialog("End this round?", isPresented: $showEndConfirm, titleVisibility: .visible) {
             Button("End Round", role: .destructive) { session.finishRound() }
+                .accessibilityIdentifier("round.confirmEnd")
             Button("Keep Playing", role: .cancel) {}
         }
         .onAppear { session.applyIdleTimer() }
@@ -163,6 +164,7 @@ struct ActiveRoundView: View {
                     }
                 }
                 Button("End Round", role: .destructive) { showEndConfirm = true }
+                    .accessibilityIdentifier("round.menuEnd")
             } label: {
                 Image(systemName: "ellipsis.circle")
                     .font(.system(size: 20, weight: .semibold))

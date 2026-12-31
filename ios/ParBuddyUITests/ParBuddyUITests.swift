@@ -136,11 +136,17 @@ final class ParBuddyUITests: XCTestCase {
 
         // End round
         menuBtn.tap()
-        let endRound = app.buttons["End Round"]
+        let endRound = app.buttons["round.menuEnd"]
         XCTAssertTrue(endRound.waitForExistence(timeout: 4), "End Round should be in overflow menu")
         endRound.tap()
-        let confirmEnd = app.sheets.buttons["End Round"].exists ? app.sheets.buttons["End Round"] : app.buttons["End Round"].firstMatch
-        if confirmEnd.waitForExistence(timeout: 4) { confirmEnd.tap() }
+        let confirmEnd = app.buttons["round.confirmEnd"]
+        XCTAssertTrue(confirmEnd.waitForExistence(timeout: 4), "End Round confirmation should appear")
+        if confirmEnd.isHittable {
+            confirmEnd.tap()
+        } else {
+            // confirmationDialog buttons can report an invalid activation point while still visible.
+            confirmEnd.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
 
         // History tab, then delete the finished round
         let historyTab = app.tabBars.buttons["History"]
