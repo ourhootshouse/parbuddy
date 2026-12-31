@@ -51,9 +51,14 @@ targets:
           CODE_SIGN_STYLE: Manual
           CODE_SIGN_IDENTITY: "Apple Distribution"
           DEVELOPMENT_TEAM: 35D764JJVH
-          PROVISIONING_PROFILE_SPECIFIER: "ParBuddy App Store AD"
+          PROVISIONING_PROFILE_SPECIFIER: "ParBuddy App Store"
     entitlements:
       path: ParBuddy/ParBuddy.entitlements
+      properties:
+        com.apple.developer.associated-domains:
+          - applinks:parbuddy.ourhootshouse.workers.dev
+        com.apple.developer.networking.HotspotConfiguration: true
+        com.apple.developer.networking.wifi-info: true
     info:
       path: ParBuddy/Info.plist
       properties:
