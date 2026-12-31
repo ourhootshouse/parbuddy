@@ -33,28 +33,28 @@ final class GroupPlayScoringTests: XCTestCase {
 
     func testStrokeAllocationByStrokeIndex() {
         // 7 handicap: one stroke on SI 1...7 only.
-        XCTAssertEqual(HandicapMath.strokesReceived(handicap: 7, strokeIndex: 7, holeCount: 18), 1)
-        XCTAssertEqual(HandicapMath.strokesReceived(handicap: 7, strokeIndex: 8, holeCount: 18), 0)
+        XCTAssertEqual(GroupHandicapMath.strokesReceived(handicap: 7, strokeIndex: 7, holeCount: 18), 1)
+        XCTAssertEqual(GroupHandicapMath.strokesReceived(handicap: 7, strokeIndex: 8, holeCount: 18), 0)
         // Scratch gets nothing.
-        XCTAssertEqual(HandicapMath.strokesReceived(handicap: 0, strokeIndex: 1, holeCount: 18), 0)
+        XCTAssertEqual(GroupHandicapMath.strokesReceived(handicap: 0, strokeIndex: 1, holeCount: 18), 0)
         // 18: one on every hole.
-        for si in 1...18 { XCTAssertEqual(HandicapMath.strokesReceived(handicap: 18, strokeIndex: si, holeCount: 18), 1) }
+        for si in 1...18 { XCTAssertEqual(GroupHandicapMath.strokesReceived(handicap: 18, strokeIndex: si, holeCount: 18), 1) }
         // 20: two strokes on SI 1 and 2, one elsewhere.
-        XCTAssertEqual(HandicapMath.strokesReceived(handicap: 20, strokeIndex: 2, holeCount: 18), 2)
-        XCTAssertEqual(HandicapMath.strokesReceived(handicap: 20, strokeIndex: 3, holeCount: 18), 1)
+        XCTAssertEqual(GroupHandicapMath.strokesReceived(handicap: 20, strokeIndex: 2, holeCount: 18), 2)
+        XCTAssertEqual(GroupHandicapMath.strokesReceived(handicap: 20, strokeIndex: 3, holeCount: 18), 1)
         // 36: two everywhere.
-        XCTAssertEqual(HandicapMath.strokesReceived(handicap: 36, strokeIndex: 18, holeCount: 18), 2)
+        XCTAssertEqual(GroupHandicapMath.strokesReceived(handicap: 36, strokeIndex: 18, holeCount: 18), 2)
     }
 
     func testPlusHandicapGivesStrokesBackOnEasiestHoles() {
         // +2 gives a stroke back on SI 18 and 17.
-        XCTAssertEqual(HandicapMath.strokesReceived(handicap: -2, strokeIndex: 18, holeCount: 18), -1)
-        XCTAssertEqual(HandicapMath.strokesReceived(handicap: -2, strokeIndex: 17, holeCount: 18), -1)
-        XCTAssertEqual(HandicapMath.strokesReceived(handicap: -2, strokeIndex: 16, holeCount: 18), 0)
+        XCTAssertEqual(GroupHandicapMath.strokesReceived(handicap: -2, strokeIndex: 18, holeCount: 18), -1)
+        XCTAssertEqual(GroupHandicapMath.strokesReceived(handicap: -2, strokeIndex: 17, holeCount: 18), -1)
+        XCTAssertEqual(GroupHandicapMath.strokesReceived(handicap: -2, strokeIndex: 16, holeCount: 18), 0)
     }
 
     func testNineHoleAllocationUsesRanksWithinNine() {
-        let ranks = HandicapMath.ranks(
+        let ranks = GroupHandicapMath.ranks(
             holes: (1...18).map { GroupHoleInfo(number: $0, par: 4, strokeIndex: $0) },
             played: Array(10...18)
         )
@@ -71,8 +71,8 @@ final class GroupPlayScoringTests: XCTestCase {
     func testCourseHandicapFormula() {
         let tee = TeeSet(id: "white", name: "White", rating: 70.4, slope: 128)
         // 10 * 128/113 + (70.4 - 72) = 9.73 -> 10
-        XCTAssertEqual(HandicapMath.courseHandicap(index: 10, tee: tee, par: 72), 10)
-        XCTAssertEqual(HandicapMath.courseHandicap(index: 10.4, tee: nil, par: 72), 10)
+        XCTAssertEqual(GroupHandicapMath.courseHandicap(index: 10, tee: tee, par: 72), 10)
+        XCTAssertEqual(GroupHandicapMath.courseHandicap(index: 10.4, tee: nil, par: 72), 10)
     }
 
     func testDefaultStrokeIndexesRankLongestFirst() {
@@ -80,7 +80,7 @@ final class GroupPlayScoringTests: XCTestCase {
             HoleGeometry(number: n, par: 4, yards: yards, tee: LatLon(lat: 0, lon: 0),
                          green: GreenPoints(front: LatLon(lat: 0, lon: 0), center: LatLon(lat: 0, lon: 0), back: LatLon(lat: 0, lon: 0)))
         }
-        let idx = HandicapMath.defaultStrokeIndexes(holes: [hole(1, 300), hole(2, 450), hole(3, 380)], teeId: nil)
+        let idx = GroupHandicapMath.defaultStrokeIndexes(holes: [hole(1, 300), hole(2, 450), hole(3, 380)], teeId: nil)
         XCTAssertEqual(idx[2], 1)
         XCTAssertEqual(idx[3], 2)
         XCTAssertEqual(idx[1], 3)

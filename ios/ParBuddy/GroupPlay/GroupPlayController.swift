@@ -79,9 +79,9 @@ final class GroupPlayController: ObservableObject {
         let fullPar = round.course.holes.reduce(0) { $0 + $1.par }
         for i in players.indices {
             let tee = round.course.tees.first(where: { $0.id == players[i].teeId })
-            players[i].handicap = Double(HandicapMath.courseHandicap(index: players[i].handicap, tee: tee, par: fullPar))
+            players[i].handicap = Double(GroupHandicapMath.courseHandicap(index: players[i].handicap, tee: tee, par: fullPar))
         }
-        let indexes = HandicapMath.defaultStrokeIndexes(holes: round.course.holes, teeId: round.teeId)
+        let indexes = GroupHandicapMath.defaultStrokeIndexes(holes: round.course.holes, teeId: round.teeId)
         let holes = round.course.holes.map {
             GroupHoleInfo(number: $0.number, par: $0.par, strokeIndex: indexes[$0.number] ?? $0.number)
         }

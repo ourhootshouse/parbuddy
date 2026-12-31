@@ -2,7 +2,7 @@ import Foundation
 
 // MARK: - Handicap strokes
 
-enum HandicapMath {
+enum GroupHandicapMath {
     /// Course handicap from a handicap index using the WHS formula when the tee
     /// has a rating and slope: HI × slope / 113 + (rating − par). Otherwise the
     /// rounded index is used as the playing handicap.
@@ -140,7 +140,7 @@ enum GroupGameEngine {
         init(group: GroupRound) {
             self.group = group
             self.order = group.holeOrder
-            self.ranks = HandicapMath.ranks(holes: group.holes, played: group.holeOrder)
+            self.ranks = GroupHandicapMath.ranks(holes: group.holes, played: group.holeOrder)
             self.holeCount = max(1, group.holeOrder.count)
         }
 
@@ -156,7 +156,7 @@ enum GroupGameEngine {
 
         func strokes(_ player: GroupPlayer, hole: Int) -> Int {
             let hcp = scaledHandicap(playingHandicap(player))
-            return HandicapMath.strokesReceived(handicap: hcp, strokeIndex: ranks[hole] ?? hole, holeCount: holeCount)
+            return GroupHandicapMath.strokesReceived(handicap: hcp, strokeIndex: ranks[hole] ?? hole, holeCount: holeCount)
         }
 
         func gross(_ player: GroupPlayer, hole: Int) -> Int? { player.scores[hole] }
@@ -386,7 +386,7 @@ enum GroupGameEngine {
     /// everyone else gets the difference, allocated by stroke index.
     static func matchStrokes(player: GroupPlayer, hole: Int, lowest: Int, ctx: Context) -> Int {
         let diff = ctx.scaledHandicap(ctx.playingHandicap(player)) - ctx.scaledHandicap(lowest)
-        return HandicapMath.strokesReceived(handicap: diff, strokeIndex: ctx.ranks[hole] ?? hole, holeCount: ctx.holeCount)
+        return GroupHandicapMath.strokesReceived(handicap: diff, strokeIndex: ctx.ranks[hole] ?? hole, holeCount: ctx.holeCount)
     }
 
     /// Best (lowest) score of a side on a hole, or nil if nobody on the side has scored.
