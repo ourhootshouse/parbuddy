@@ -1039,3 +1039,81 @@ final class RoundSession: ObservableObject {
         playsLike = adj
         recommendedClub = BagStore.shared.recommendation(for: adj.playsLikeDistance, unit: unit)
         holeHazards = HazardMath.callouts(hazards: courseHazards, player: player, pin: hole.green.center, unit: unit)
+        layupOptions = HazardMath.layups(player: player, pin: hole.green.center, unit: unit)
+    }
+
+    func loadSmartCourseData(forceConditions: Bool = false) async {
+        guard let round, let hole = currentHole, let player = playerCoordinate else { return }
+
+        if loadedHazardsCourseId != round.course.id {
+            loadedHazardsCourseId = round.course.id
+            let fetched = await conditionsAPI.fetchHazards(near: round.course.location, radiusMeters: 1200)
+            if !fetched.isEmpty {
+                courseHazards = fetched
+                OfflineCourseStore.shared.saveHazards(fetched, courseId: round.course.id)
+            } else if let cached = OfflineCourseStore.shared.loadHazards(courseId: round.course.id) {
+                // No signal: use the hazards saved with the offline course.
+                courseHazards = cached
+            } else {
+                courseHazards = HazardMath.demoHazards(for: round.course)
+            }
+            refreshSmartYardages()
+        }
+
+        let shouldFetchConditions = forceConditions
+            || lastConditionsHole != hole.number
+            || lastConditionsFetchAt.map { Date().timeIntervalSince($0) > 300 } ?? true
+
+        if shouldFetchConditions {
+            lastConditionsHole = hole.number
+            lastConditionsFetchAt = Date()
+            if let fetched = await conditionsAPI.fetchConditions(player: player, green: hole.green.center) {
+                weatherConditions = fetched
+                refreshSmartYardages()
+                refreshPreviewSnapshot()
+                if !hudSleeping {
+                    await pushHUD()
+                }
+            }
+        }
+    }
+
+    func markShot(club: GolfClub) {
+        guard let round, let hole = currentHole, let player = playerCoordinate else { return }
+        if var previous = activeTrackedShot, previous.hole == hole.number {
+            let distYards = GeoMath.yards(from: previous.start, to: player)
+            if distYards >= 10 {
+                previous.end = player
+                previous.distanceYards = distYards
+                BagStore.shared.recordShot(previous)
+            }
+        }
+        let shot = TrackedShot(
+            id: UUID(),
+            roundId: round.id,
+            hole: hole.number,
+            clubId: club.id,
+            clubName: club.name,
+            clubShortName: club.shortName,
+            start: player,
+            end: nil,
+            distanceYards: nil,
+            timestamp: Date()
+        )
+        activeTrackedShot = shot
+    }
+
+    func completeTrackedShot() {
+        guard var shot = activeTrackedShot, let player = playerCoordinate else { return }
+        let distYards = GeoMath.yards(from: shot.start, to: player)
+        shot.end = player
+        shot.distanceYards = max(1, distYards)
+        BagStore.shared.recordShot(shot)
+        activeTrackedShot = nil
+        refreshSmartYardages()
+    }
+
+    func cancelTrackedShot() {
+        activeTrackedShot = nil
+    }
+}

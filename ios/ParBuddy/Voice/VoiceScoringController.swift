@@ -406,3 +406,51 @@ final class VoiceScoringController: ObservableObject {
                 return
             }
         }
+
+        guard let cmd = VoiceCommandParser.parse(transcript, requireWakePhrase: requireWake) else {
+            return
+        }
+
+        let now = Date()
+        if normalized == lastExecutedNormalized && now.timeIntervalSince(lastExecutedAt) < 2.0 {
+            return
+        }
+        lastExecutedNormalized = normalized
+        lastExecutedAt = now
+
+        onCommand?(cmd)
+
+        if state == .listeningCommand {
+            state = .standbyWakeWord
+            armedWindowTask?.cancel()
+        }
+        if !isFinal && state.isActive {
+            scheduleRecognitionRestart()
+        }
+    }
+
+    private func observeAudioNotifications() {
+        let center = NotificationCenter.default
+        configChangeObserver = center.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: audioEngine,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.state.isActive, !self.suspendedForCamera, !self.pausedForSpeech else { return }
+                self.refreshInputRoute()
+                self.scheduleRecognitionRestart()
+            }
+        }
+        routeChangeObserver = center.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.refreshInputRoute()
+            }
+        }
+    }
+}
