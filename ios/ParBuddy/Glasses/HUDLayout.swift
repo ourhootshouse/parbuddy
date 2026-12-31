@@ -19,6 +19,12 @@ enum HUDLayout {
                 Text(snapshot.toPar, style: .body)
             }
             Image(image: YardageHUDRenderer.card(snapshot), sizePreset: .fill, cornerRadius: .small)
+            if let smartLine = Self.smartLine(snapshot) {
+                Text(smartLine, style: .body)
+            }
+            if let hazard = snapshot.nextHazard, !hazard.isEmpty {
+                Text(hazard, style: .meta, color: .secondary)
+            }
             if let toast = snapshot.toast, !toast.isEmpty {
                 Text(toast, style: .meta, color: .secondary)
             } else if snapshot.recording {
@@ -27,6 +33,11 @@ enum HUDLayout {
                 Text("GPS weak", style: .meta, color: .secondary)
             }
         }
+    }
+
+    static func smartLine(_ snapshot: HUDSnapshot) -> String? {
+        let parts = [snapshot.playsLike, snapshot.recommendedClub].compactMap { $0?.isEmpty == false ? $0 : nil }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     static func scorePrompt(hole: Int, par: Int, strokes: Int) -> FlexBox {

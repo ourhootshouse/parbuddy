@@ -140,6 +140,12 @@ struct OpticalHUDOverlay: View {
                 hudLine(symbol: "▲", value: cleaned(snapshot.back), color: PBTheme.backGreen, hero: false)
                 hudLine(symbol: "●", value: snapshot.center, color: PBTheme.amber, hero: true)
                 hudLine(symbol: "▼", value: cleaned(snapshot.front), color: PBTheme.coral, hero: false)
+                if let smartLine = HUDLayout.smartLine(snapshot) {
+                    glowText(smartLine, size: 12, weight: .bold, color: PBTheme.sage)
+                }
+                if let hazard = snapshot.nextHazard, !hazard.isEmpty {
+                    glowText(hazard, size: 10, weight: .semibold, color: PBTheme.ivory.opacity(0.85))
+                }
                 if let toast = snapshot.toast, !toast.isEmpty {
                     glowText(toast, size: 11, weight: .bold, color: PBTheme.backGreen)
                 } else if snapshot.recording {

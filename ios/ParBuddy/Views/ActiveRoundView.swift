@@ -6,6 +6,9 @@ struct ActiveRoundView: View {
     @State private var showScorecard = false
     @State private var showGallery = false
     @State private var showScore = false
+    @State private var showShotSheet = false
+    @State private var showBag = false
+    @State private var showClubDistances = false
     @State private var showEndConfirm = false
     @State private var recenterToken = 0
     @State private var hudOffset: CGSize = .zero
@@ -16,6 +19,11 @@ struct ActiveRoundView: View {
             if let round = session.round, let hole = session.currentHole {
                 VStack(spacing: 0) {
                     topBar(round: round, hole: hole)
+                    if !session.holeHazards.isEmpty || !session.layupOptions.isEmpty || session.activeTrackedShot != nil {
+                        smartInfoStrip
+                            .padding(.horizontal, 12)
+                            .padding(.top, 6)
+                    }
                     Spacer()
                     if let toast = session.hudToast {
                         Text(toast)
@@ -53,6 +61,16 @@ struct ActiveRoundView: View {
             ScoreEntrySheet(session: session)
                 .presentationDetents([.large])
         }
+        .sheet(isPresented: $showShotSheet) {
+            ShotTrackingSheet(session: session)
+                .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showBag) {
+            NavigationStack { MyBagView(unit: session.distanceUnit) }
+        }
+        .sheet(isPresented: $showClubDistances) {
+            NavigationStack { ClubDistancesView(unit: session.distanceUnit) }
+        }
         .confirmationDialog("End this round?", isPresented: $showEndConfirm, titleVisibility: .visible) {
             Button("End Round", role: .destructive) { session.finishRound() }
             Button("Keep Playing", role: .cancel) {}
@@ -84,6 +102,8 @@ struct ActiveRoundView: View {
                 Button("Recenter map") { recenterToken += 1 }
                 Button("Shot clips") { showGallery = true }
                 Button("Scorecard") { showScorecard = true }
+                Button("Club Distances") { showClubDistances = true }
+                Button("My Bag") { showBag = true }
                 Button("End Round", role: .destructive) { showEndConfirm = true }
             } label: {
                 Image(systemName: "ellipsis.circle")
@@ -101,11 +121,88 @@ struct ActiveRoundView: View {
         .padding(.top, 8)
     }
 
+    private var smartInfoStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                if let active = session.activeTrackedShot {
+                    Button {
+                        showShotSheet = true
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "scope")
+                                .font(.caption.weight(.bold))
+                            Text("\(active.clubShortName) · \(session.liveTrackedShotDistance ?? 0) \(session.distanceUnit.abbreviation)")
+                                .font(.pbNumber(12, weight: .heavy))
+                        }
+                        .foregroundStyle(PBTheme.onPrimary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(PBTheme.primaryFill, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                ForEach(session.holeHazards.prefix(3)) { callout in
+                    HStack(spacing: 4) {
+                        Image(systemName: callout.hazard.kind == .water ? "drop.fill" : "circle.hexagongrid.fill")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(callout.hazard.kind == .water ? Color(hex: "38BDF8") : PBTheme.amber)
+                        Text("\(callout.hazard.kind.shortLabel) \(callout.sideLabel) \(callout.frontDistance)/\(callout.carryDistance)")
+                            .font(.pbNumber(12, weight: .bold))
+                            .foregroundStyle(PBTheme.ivory)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(PBTheme.hairline, lineWidth: 1))
+                }
+
+                ForEach(session.layupOptions.prefix(2)) { layup in
+                    Button {
+                        PBHaptics.tap()
+                        session.moveWaypoint(to: layup.coordinate)
+                    } label: {
+                        Text("Layup \(layup.hitDistance) (\(layup.leaveDistance) out)")
+                            .font(.pbNumber(11, weight: .bold))
+                            .foregroundStyle(PBTheme.sage)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .overlay(Capsule().stroke(PBTheme.hairline, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
     private var yardageModule: some View {
         VStack(alignment: .leading, spacing: 6) {
             yardageRow(symbol: "▲", label: "Back", value: session.yardage.back, color: PBTheme.backGreen, hero: false)
             yardageRow(symbol: "●", label: "Center", value: session.yardage.center, color: PBTheme.amber, hero: true)
             yardageRow(symbol: "▼", label: "Front", value: session.yardage.front, color: PBTheme.coral, hero: false)
+            if let playsLike = session.playsLike {
+                Divider().overlay(PBTheme.hairline)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(playsLike.headlineText)
+                            .font(.pbNumber(14, weight: .heavy))
+                            .foregroundStyle(PBTheme.sage)
+                        if let rec = session.recommendedClub {
+                            Text(rec.primary.club.shortName)
+                                .font(.system(size: 11, weight: .heavy))
+                                .foregroundStyle(PBTheme.onPrimary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(PBTheme.primaryFill, in: Capsule())
+                        }
+                    }
+                    Text(playsLike.breakdownText)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(PBTheme.mute)
+                        .lineLimit(1)
+                }
+            }
         }
         .padding(12)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -170,6 +267,13 @@ struct ActiveRoundView: View {
                 } else {
                     session.hudPreviewVisible.toggle()
                 }
+            }
+            dockButton(
+                session.activeTrackedShot != nil ? "Ball" : "Shot",
+                icon: "scope",
+                fill: session.activeTrackedShot != nil ? PBTheme.primaryFill : PBTheme.interactive
+            ) {
+                showShotSheet = true
             }
             dockButton("Card", icon: "list.clipboard.fill", fill: PBTheme.interactive) {
                 showScorecard = true

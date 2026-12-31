@@ -4,6 +4,7 @@ import { getOsmCourse, searchOsmCourses } from "./overpass";
 import { dataDeletionPage, homePage, mwdatCallbackPage, privacyPage, termsPage } from "./pages";
 import { clientKey, rateLimit } from "./rateLimit";
 import { handleSocialRoute, type SocialDeps } from "./social";
+import { handleConditionsRoute } from "./conditions";
 import type { CourseDetail, CourseSummary, Env } from "./types";
 import { looksLikeGpsBreadcrumb, parseOptionalCoord, sanitizeCourseId, sanitizeQuery } from "./validate";
 
@@ -213,6 +214,9 @@ export async function handleRequest(
     }
     return json({ error: "method_not_allowed" }, 405);
   }
+
+  const conditionsResponse = await handleConditionsRoute(request, env);
+  if (conditionsResponse) return conditionsResponse;
 
   if (url.pathname === "/v1/courses") {
     const qRaw = url.searchParams.get("q");
