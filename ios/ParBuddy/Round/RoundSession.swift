@@ -167,6 +167,9 @@ final class RoundSession: ObservableObject {
         glasses.onVoiceTrigger = { [weak self] in
             self?.triggerPushToTalk()
         }
+        glasses.onHoleStep = { [weak self] delta in
+            self?.handleGlassesHoleStep(delta)
+        }
     }
 
     var currentHole: HoleGeometry? {
@@ -340,6 +343,39 @@ final class RoundSession: ObservableObject {
         Task { await loadSmartCourseData(forceConditions: true) }
         wakeHUD()
         syncExtensions(force: true)
+    }
+
+    /// Glasses swipe right (+1) / left (−1). Works in tee preview, off the course.
+    /// Unlike the phone's hole stepper, it doesn't open the score prompt for the hole
+    /// just left, so the HUD can confirm the new hole.
+    func handleGlassesHoleStep(_ delta: Int) {
+        guard let round else {
+            showHUDToast("Start a round first")
+            return
+        }
+        let order = round.playedHoles
+        guard let idx = order.firstIndex(of: round.currentHole) else { return }
+        let next = min(max(idx + delta, 0), order.count - 1)
+        if next == idx {
+            let edge = delta > 0 ? "Last hole" : "First hole"
+            if let hole = currentHole {
+                showHUDToast("\(edge) · Hole \(hole.number) · Par \(hole.par)")
+            }
+            return
+        }
+        if scorePrompt.isActive {
+            scorePrompt.clear()
+            syncPromptPublished()
+        }
+        setHole(order[next])
+        // setHole opens the previous hole's score prompt when it is unscored; keep the hole confirmation visible.
+        if scorePrompt.isActive {
+            scorePrompt.clear()
+            syncPromptPublished()
+        }
+        if let hole = currentHole {
+            showHUDToast("Hole \(hole.number) · Par \(hole.par)")
+        }
     }
 
     func stepHole(_ delta: Int) {

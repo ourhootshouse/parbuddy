@@ -32,6 +32,8 @@ protocol GlassesBridging: AnyObject {
     var onScoreConfirm: (() -> Void)? { get set }
     var onScorePrompt: (() -> Void)? { get set }
     var onVoiceTrigger: (() -> Void)? { get set }
+    /// Left/right glasses navigation: +1 for the next hole, −1 for the previous hole.
+    var onHoleStep: ((Int) -> Void)? { get set }
 
     var requiresPairingConfirmation: Bool { get }
 
@@ -47,6 +49,10 @@ protocol GlassesBridging: AnyObject {
 
 extension GlassesBridging {
     var requiresPairingConfirmation: Bool { false }
+    var onHoleStep: ((Int) -> Void)? {
+        get { nil }
+        set {}
+    }
 
     func beginRegistration() async {}
 }

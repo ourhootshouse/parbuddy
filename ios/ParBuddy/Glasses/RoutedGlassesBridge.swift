@@ -26,6 +26,9 @@ final class RoutedGlassesBridge: GlassesBridging {
     var onVoiceTrigger: (() -> Void)? {
         didSet { rebindCallbacks() }
     }
+    var onHoleStep: ((Int) -> Void)? {
+        didSet { rebindCallbacks() }
+    }
 
     init(mode: GlassesHUDMode, live: GlassesBridging, mock: MockGlassesBridge? = nil) {
         self.mode = mode
@@ -147,11 +150,13 @@ final class RoutedGlassesBridge: GlassesBridging {
         mock.onScoreConfirm = onScoreConfirm
         mock.onScorePrompt = onScorePrompt
         mock.onVoiceTrigger = onVoiceTrigger
+        mock.onHoleStep = onHoleStep
         live.onWake = onWake
         live.onCaptureGesture = onCaptureGesture
         live.onScoreNudge = onScoreNudge
         live.onScoreConfirm = onScoreConfirm
         live.onScorePrompt = onScorePrompt
         live.onVoiceTrigger = onVoiceTrigger
+        live.onHoleStep = onHoleStep
     }
 }

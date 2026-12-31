@@ -31,6 +31,8 @@ enum HUDLayout {
                 Text("● REC POV", style: .meta, color: .secondary)
             } else if snapshot.gpsWarning {
                 Text("GPS weak", style: .meta, color: .secondary)
+            } else {
+                Text("↑↓ score · ←→ holes · tap to enter", style: .meta, color: .secondary)
             }
         }
     }
@@ -44,7 +46,7 @@ enum HUDLayout {
         FlexBox(direction: .column, spacing: 10) {
             Text("H\(hole) · Par \(par)", style: .meta, color: .secondary)
             Text("\(strokes)", style: .heading)
-            Text("Swipe −1 / +1 · tap to confirm", style: .meta, color: .secondary)
+            Text("↑↓ score · ←→ holes · tap to save", style: .meta, color: .secondary)
         }
     }
 }

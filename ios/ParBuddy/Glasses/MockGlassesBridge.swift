@@ -12,6 +12,7 @@ final class MockGlassesBridge: GlassesBridging {
     var onScoreConfirm: (() -> Void)?
     var onScorePrompt: (() -> Void)?
     var onVoiceTrigger: (() -> Void)?
+    var onHoleStep: ((Int) -> Void)?
     private(set) var lastHUD: HUDSnapshot?
     private(set) var lastScorePrompt: (hole: Int, par: Int, strokes: Int)?
 
@@ -62,6 +63,18 @@ final class MockGlassesBridge: GlassesBridging {
         if permissionDenied { throw GlassesBridgeError.permissionDenied }
         try await SyntheticClipFactory.writeDemoClip(to: url, seconds: seconds)
         _ = onFrame
+    }
+
+    /// Swipe right: next hole.
+    func simulateSwipeRight() {
+        onWake?()
+        onHoleStep?(1)
+    }
+
+    /// Swipe left: previous hole.
+    func simulateSwipeLeft() {
+        onWake?()
+        onHoleStep?(-1)
     }
 
     /// Neural Band / temple swipe up: +1 from the current prompt value.

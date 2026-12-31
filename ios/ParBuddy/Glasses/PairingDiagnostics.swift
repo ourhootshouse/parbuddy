@@ -146,6 +146,7 @@ final class PairingDiagnostics: ObservableObject {
     @Published private(set) var sessionState = "No session"
     @Published private(set) var devices: [String] = []
     @Published private(set) var permissions: [String: String] = [:]
+    @Published private(set) var inputsStatus = "Not attached yet"
 
     private let defaults: UserDefaults?
     private let storageKey = "parbuddy.pairingDiagnostics"
@@ -218,6 +219,12 @@ final class PairingDiagnostics: ObservableObject {
         }
     }
 
+    func setInputsStatus(_ value: String) {
+        let safe = PairingDiagnosticsFormat.sanitize(value)
+        guard inputsStatus != safe else { return }
+        inputsStatus = safe
+    }
+
     func updateDevices(_ values: [String]) {
         guard values != devices else { return }
         devices = values
@@ -287,6 +294,7 @@ final class PairingDiagnostics: ObservableObject {
             ("Registration", registration),
             ("Connection", connection),
             ("Device session", sessionState),
+            ("Glasses inputs", inputsStatus),
         ]
     }
 
