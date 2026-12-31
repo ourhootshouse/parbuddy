@@ -14,6 +14,65 @@ struct BezierArc: Equatable, Sendable {
     var apex: TracePoint
 }
 
+/// Dense, physics-sampled 2D flight curve in normalized video coordinates (0...1),
+/// with each point's `t` representing normalized flight progress (0 = impact, 1 = landing)
+/// paced by real 3D physical flight time.
+struct FlightCurve: Equatable, Sendable {
+    var points: [TracePoint]
+    var flightDuration: Double
+
+    var start: TracePoint { points.first ?? ShotTracerMath.defaultHandles.start }
+    var end: TracePoint { points.last ?? ShotTracerMath.defaultHandles.land }
+    var apex: TracePoint {
+        points.min(by: { $0.y < $1.y }) ?? ShotTracerMath.defaultHandles.apex
+    }
+
+    /// Interpolates the position at normalized flight progress `progress` (0...1).
+    func point(at progress: Double) -> TracePoint {
+        guard !points.isEmpty else { return ShotTracerMath.defaultHandles.start }
+        let p = min(max(progress, 0), 1)
+        if points.count == 1 || p <= points[0].t { return points[0] }
+        if p >= points[points.count - 1].t { return points[points.count - 1] }
+        for i in 1..<points.count {
+            let a = points[i - 1]
+            let b = points[i]
+            if p <= b.t {
+                let span = max(b.t - a.t, 1e-6)
+                let f = (p - a.t) / span
+                return TracePoint(
+                    x: a.x + (b.x - a.x) * f,
+                    y: a.y + (b.y - a.y) * f,
+                    t: p
+                )
+            }
+        }
+        return points[points.count - 1]
+    }
+
+    /// Returns a dense curve sampled from a legacy BezierArc.
+    static func from(arc: BezierArc, flightDuration: Double = 2.8, steps: Int = 96) -> FlightCurve {
+        let count = max(8, steps)
+        let pts = (0...count).map { i -> TracePoint in
+            let linear = Double(i) / Double(count)
+            // Ease-out pacing so legacy manual arcs still launch fast off the clubface.
+            let eased = 1.0 - pow(1.0 - linear, 1.35)
+            var pt = ShotTracerMath.point(on: arc, t: eased)
+            pt.t = linear
+            return pt
+        }
+        return FlightCurve(points: pts, flightDuration: max(0.4, flightDuration))
+    }
+
+    /// Summarizes the curve as a BezierArc for Start / Apex / Land drag handles.
+    var bezierSummary: BezierArc {
+        var ctrl = ShotTracerMath.controlPoint(start: start, apex: apex, end: end)
+        ctrl.y = max(-0.18, ctrl.y)
+        return ShotTracerMath.clampedToFrame(
+            BezierArc(start: start, control: ctrl, end: end, apex: apex)
+        )
+    }
+}
+
 enum ShotTracerMath {
     static func smooth(_ points: [TracePoint], window: Int = 3) -> [TracePoint] {
         guard points.count >= 2 else { return points }
@@ -32,10 +91,6 @@ enum ShotTracerMath {
         let cleaned = smooth(points)
         guard let start = cleaned.first, let end = cleaned.last, cleaned.count >= 2 else { return nil }
         let apex = cleaned.min(by: { $0.y < $1.y }) ?? cleaned[cleaned.count / 2]
-        // Control point lifted so the curve passes near the observed apex.
-        // Coordinates are normalized 0...1. The old lift used pixel units (8),
-        // which threw the control point far above the frame and drew two
-        // near-vertical lines down the left and right edges.
         let lift = min(0.08, max(0.02, abs(start.y - apex.y) * 0.15))
         let control = TracePoint(
             x: apex.x,
@@ -54,7 +109,6 @@ enum ShotTracerMath {
 
     /// Manual seed: golfer taps launch, apex, and landing. Always usable when auto detect fails.
     static func arcFromManualSeeds(launch: TracePoint, apex: TracePoint, landing: TracePoint) -> BezierArc {
-        // The Apex handle is the top of the flight, so the curve passes through it.
         BezierArc(
             start: launch,
             control: controlPoint(start: launch, apex: apex, end: landing),
@@ -130,11 +184,14 @@ enum TracerCoordinateSpace {
         )
     }
 
-    /// Normalized video point (top-left origin, oriented) -> point in the view.
+    /// Normalized video point (top-left origin, oriented) -> point in the view,
+    /// applying similarity stabilization (scale around frame center + translation).
     static func viewPoint(_ point: TracePoint, in rect: TracerVideoRect, offset: TraceOffset = .zero) -> CGPoint {
-        CGPoint(
-            x: rect.x + (point.x + offset.dx) * rect.width,
-            y: rect.y + (point.y + offset.dy) * rect.height
+        let u = 0.5 + offset.scale * (point.x - 0.5) + offset.dx
+        let v = 0.5 + offset.scale * (point.y - 0.5) + offset.dy
+        return CGPoint(
+            x: rect.x + u * rect.width,
+            y: rect.y + v * rect.height
         )
     }
 
@@ -150,11 +207,19 @@ enum TracerCoordinateSpace {
     }
 }
 
-/// Normalized scene shift caused by camera motion, relative to the address frame.
+/// Normalized scene shift + zoom caused by camera motion, relative to the impact frame.
 struct TraceOffset: Equatable, Sendable {
     var dx: Double
     var dy: Double
-    static let zero = TraceOffset(dx: 0, dy: 0)
+    var scale: Double
+
+    init(dx: Double, dy: Double, scale: Double = 1.0) {
+        self.dx = dx
+        self.dy = dy
+        self.scale = scale
+    }
+
+    static let zero = TraceOffset(dx: 0, dy: 0, scale: 1.0)
 }
 
 struct StabilizationSample: Equatable, Sendable {
@@ -163,7 +228,6 @@ struct StabilizationSample: Equatable, Sendable {
 }
 
 extension ShotTracerMath {
-    /// Control point that makes the quadratic curve pass through `apex` at t = 0.5.
     static func controlPoint(start: TracePoint, apex: TracePoint, end: TracePoint) -> TracePoint {
         TracePoint(
             x: 2 * apex.x - 0.5 * (start.x + end.x),
@@ -172,26 +236,20 @@ extension ShotTracerMath {
         )
     }
 
-    /// Broadcast-style flight from the ball at address.
-    /// Down-the-line footage looks up the target line, so the ball flies up and away:
-    /// the arc rises into the sky above the horizon and lands toward the target, higher in the frame than the ball.
     static func broadcastArc(
         ball: TracePoint,
         landing: TracePoint? = nil,
         apex apexOverride: TracePoint? = nil,
-        horizonY: Double = 0.40
+        horizonY: Double = 0.44
     ) -> BezierArc {
         let start = TracePoint(x: clampHandle(ball.x), y: clampHandle(ball.y), t: ball.t)
-        let horizon = min(max(horizonY, 0.15), 0.7)
+        let horizon = min(max(horizonY, 0.15), 0.70)
         let land: TracePoint
         if let landing {
             land = TracePoint(x: clampHandle(landing.x), y: clampHandle(landing.y), t: 1)
         } else {
-            // Aim slightly toward the middle of the frame and up toward the horizon.
-            // Portrait down-the-line frames are narrow, so give the flight a clear
-            // sideways spread. Otherwise the rise and descent overlap into a hairpin.
             let towardCenter = (0.5 - start.x) * 0.4
-            let landX = clampHandle(start.x + towardCenter + (start.x <= 0.55 ? 0.26 : -0.26))
+            let landX = clampHandle(start.x + towardCenter + (start.x <= 0.55 ? 0.24 : -0.24))
             var landY = horizon + 0.01
             if landY > start.y - 0.12 { landY = start.y - 0.12 }
             land = TracePoint(x: landX, y: clampHandle(max(0.10, landY)), t: 1)
@@ -208,7 +266,6 @@ extension ShotTracerMath {
         return BezierArc(start: start, control: controlPoint(start: start, apex: apex, end: land), end: land, apex: apex)
     }
 
-    /// True when every sampled point of the curve lies inside the normalized frame.
     static func arcStaysInsideFrame(_ arc: BezierArc, margin: Double = 0.0) -> Bool {
         for i in 0...48 {
             let p = point(on: arc, t: Double(i) / 48)
@@ -218,7 +275,6 @@ extension ShotTracerMath {
         return true
     }
 
-    /// Pulls apex/landing inward until the drawn curve stays inside the frame.
     static func clampedToFrame(_ arc: BezierArc) -> BezierArc {
         if arcStaysInsideFrame(arc) { return arc }
         var apex = arc.apex
@@ -249,11 +305,30 @@ extension ShotTracerMath {
                 let f = (time - a.t) / span
                 return TraceOffset(
                     dx: a.offset.dx + (b.offset.dx - a.offset.dx) * f,
-                    dy: a.offset.dy + (b.offset.dy - a.offset.dy) * f
+                    dy: a.offset.dy + (b.offset.dy - a.offset.dy) * f,
+                    scale: a.offset.scale + (b.offset.scale - a.offset.scale) * f
                 )
             }
         }
         return last.offset
+    }
+
+    /// Zero-phase forward-backward EMA smoother for stabilization samples (eliminates jitter without phase lag).
+    static func smoothStabilization(_ samples: [StabilizationSample], alpha: Double = 0.28) -> [StabilizationSample] {
+        guard samples.count >= 3 else { return samples }
+        let a = min(max(alpha, 0.05), 0.95)
+        var out = samples
+        for i in 1..<out.count {
+            out[i].offset.dx = a * out[i].offset.dx + (1 - a) * out[i - 1].offset.dx
+            out[i].offset.dy = a * out[i].offset.dy + (1 - a) * out[i - 1].offset.dy
+            out[i].offset.scale = a * out[i].offset.scale + (1 - a) * out[i - 1].offset.scale
+        }
+        for i in stride(from: out.count - 2, through: 0, by: -1) {
+            out[i].offset.dx = a * out[i].offset.dx + (1 - a) * out[i + 1].offset.dx
+            out[i].offset.dy = a * out[i].offset.dy + (1 - a) * out[i + 1].offset.dy
+            out[i].offset.scale = a * out[i].offset.scale + (1 - a) * out[i + 1].offset.scale
+        }
+        return out
     }
 
     /// Tracer growth: hidden before impact, grows over `flight` seconds, then stays complete.
