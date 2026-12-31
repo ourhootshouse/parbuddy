@@ -266,12 +266,13 @@ final class GroupPlayScoringTests: XCTestCase {
         // Difference 6: Corey gets a stroke on SI 1...6.
         set(&g, 0, [1: 4, 7: 4])
         set(&g, 1, [1: 5, 7: 5])
-        // Holes 2-6 (stroke holes for Corey): Josh's gross 3 beats Corey's net 4.
-        for h in 2...6 { g.players[0].scores[h] = 3; g.players[1].scores[h] = 5 }
+        // Holes 2-6 (stroke holes for Corey): halved net scores.
+        for h in 2...6 { g.players[0].scores[h] = 4; g.players[1].scores[h] = 5 }
         let r = GroupGameEngine.matchPlay(game, .init(group: g))
+        XCTAssertEqual(r.ledger.count, 7)
         XCTAssertTrue(r.ledger[0].text.contains("halved"))
-        XCTAssertTrue(r.ledger[1].text.contains("Josh"))
-        XCTAssertEqual(r.statusLine, "Josh 1 up thru 2")
+        XCTAssertTrue(r.ledger[6].text.contains("Josh"))
+        XCTAssertEqual(r.statusLine, "Josh 1 up thru 7")
     }
 
     func testMatchPlayGrossIgnoresHandicaps() {
