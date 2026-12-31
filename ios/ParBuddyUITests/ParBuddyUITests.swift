@@ -259,19 +259,20 @@ final class ParBuddyUITests: XCTestCase {
         let guest = app.textFields["Guest name"]
         XCTAssertTrue(guest.waitForExistence(timeout: 5), "Guest name field should appear when group play is on")
         guest.tap()
-        guest.typeText("Alex
-")
-        let addGuest = app.buttons["Add Guest"]
-        XCTAssertTrue(addGuest.waitForExistence(timeout: 4), "Add Guest should exist")
-        if !addGuest.isHittable { app.swipeUp() }
-        addGuest.tap()
+        guest.typeText("Alex")
+        // The keyboard can cover Add Guest. Return dismisses it and, with onSubmit, adds the guest.
+        guest.typeText("\n")
         let alex = app.staticTexts["Alex"]
         if !alex.waitForExistence(timeout: 3) {
-            // Keyboard can cover Add Guest; dismiss it and try once more.
-            if guest.exists { guest.typeText("\n") }
-            if addGuest.exists { addGuest.tap() }
+            let addGuest = app.buttons["Add Guest"]
+            XCTAssertTrue(addGuest.waitForExistence(timeout: 4), "Add Guest should exist")
+            if !addGuest.isHittable { app.swipeUp() }
+            addGuest.tap()
         }
-        XCTAssertTrue(alex.waitForExistence(timeout: 4) || app.buttons["Remove Alex"].waitForExistence(timeout: 2), "Guest Alex should be added")
+        XCTAssertTrue(
+            alex.waitForExistence(timeout: 4) || app.buttons["Remove Alex"].waitForExistence(timeout: 2),
+            "Guest Alex should be added"
+        )
         let skins = app.switches["Skins"]
         if skins.waitForExistence(timeout: 3) {
             skins.tap()

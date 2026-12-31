@@ -187,17 +187,23 @@ struct GroupPlaySetupCard: View {
                     .padding(.horizontal, 12)
                     .frame(minHeight: 40)
                     .background(PBTheme.interactive, in: Capsule())
+                    .submitLabel(.done)
+                    .onSubmit { addGuest() }
                 Button("Add Guest") {
-                    let name = guestName.trimmingCharacters(in: .whitespaces)
-                    guard !name.isEmpty, players.count < 4 else { return }
-                    players.append(GroupPlayer(name: String(name.prefix(30)), teeId: defaultTee, handicap: 0, team: players.count % 2))
-                    guestName = ""
+                    addGuest()
                 }
                 .font(.system(size: 14, weight: .bold))
                 .foregroundStyle(PBTheme.sage)
                 .disabled(guestName.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
+    }
+
+    private func addGuest() {
+        let name = guestName.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty, players.count < 4 else { return }
+        players.append(GroupPlayer(name: String(name.prefix(30)), teeId: defaultTee, handicap: 0, team: players.count % 2))
+        guestName = ""
     }
 
     private func addFriend(_ user: PublicUser) {
