@@ -379,7 +379,7 @@ struct ActiveRoundView: View {
                     .onTapGesture {
                         session.hudPreviewVisible = false
                     }
-                    .padding(.top, 78)
+                    .padding(.top, (!session.holeHazards.isEmpty || !session.layupOptions.isEmpty || session.activeTrackedShot != nil) ? 124 : 78)
                     .padding(.trailing, 12)
             }
             Spacer()

@@ -218,6 +218,7 @@ struct ShotGalleryView: View {
 }
 
 struct ClipDetailView: View {
+    @Environment(\.dismiss) private var dismiss
     @ObservedObject var session: RoundSession
     let clip: ShotClip
 
@@ -279,6 +280,7 @@ struct ClipDetailView: View {
                 }
             }
             .navigationTitle("Shot Tracer")
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
             .sheet(isPresented: $showShareClip) {
                 let targetName = currentClip.tracerFileName ?? currentClip.fileName
                 let targetURL = session.store.clipURL(fileName: targetName)

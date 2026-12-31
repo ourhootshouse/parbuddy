@@ -33,6 +33,9 @@ final class ParBuddyUITests: XCTestCase {
 
     func test01_OnboardingIntroAndCoursePicker() {
         let app = launchApp(extraArgs: ["-UITestShowIntro"])
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let allowBtn = springboard.buttons["Allow While Using App"]
+        if allowBtn.waitForExistence(timeout: 3) { allowBtn.tap() }
         let skip = app.buttons["intro.skip"]
         XCTAssertTrue(skip.waitForExistence(timeout: 10), "Intro Skip button should appear")
         snap("01_intro")
@@ -198,7 +201,10 @@ final class ParBuddyUITests: XCTestCase {
     func test05_GroupPlaySettingsAndOfflineCourses() {
         let app = launchApp(extraArgs: ["-UITestSkipIntro"])
 
-        // Open Settings from Play tab
+        // Open Settings from Glasses tab (top-right gear button)
+        let glassesTab = app.tabBars.buttons["Glasses"]
+        XCTAssertTrue(glassesTab.waitForExistence(timeout: 8), "Glasses tab should exist")
+        glassesTab.tap()
         let settingsBtn = app.buttons["Settings"]
         XCTAssertTrue(settingsBtn.waitForExistence(timeout: 8), "Settings button should exist")
         settingsBtn.tap()
@@ -217,7 +223,8 @@ final class ParBuddyUITests: XCTestCase {
         let done = app.buttons["Done"]
         if done.waitForExistence(timeout: 4) { done.tap() }
 
-        // Open Pebble Beach -> scroll to Group Play setup
+        // Switch back to Play tab -> Pebble Beach -> scroll to Group Play setup
+        app.tabBars.buttons["Play"].tap()
         let pebble = app.staticTexts["Pebble Beach Golf Links"].firstMatch
         if !pebble.waitForExistence(timeout: 8) { app.swipeUp() }
         XCTAssertTrue(pebble.waitForExistence(timeout: 5))

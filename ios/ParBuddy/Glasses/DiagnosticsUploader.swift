@@ -80,6 +80,9 @@ enum DiagnosticsUploadPolicy {
         if lower.contains("input"), lower.contains("fail") || lower.contains("error") || lower.contains("unavailable") || lower.contains("returned nil") || lower.contains("denied") {
             return .inputAttachFailed
         }
+        if lower.hasPrefix("network error:") || lower.hasPrefix("audio session error:") || lower.hasPrefix("voice error:") || lower.contains("permission denied") {
+            return .error
+        }
         if lower.hasPrefix("device session state:") { return .sessionStateChanged }
         if lower.contains("session"), lower.contains("fail") || lower.contains("error") { return .connectionFailed }
         if lower.contains("failed"),
@@ -89,9 +92,6 @@ enum DiagnosticsUploadPolicy {
             return .connectionFailed
         }
         if lower.hasPrefix("connect skipped") { return .connectionFailed }
-        if lower.hasPrefix("network error:") || lower.hasPrefix("audio session error:") || lower.hasPrefix("voice error:") || lower.contains("permission denied") {
-            return .error
-        }
         return nil
     }
 
