@@ -34,6 +34,8 @@ protocol GlassesBridging: AnyObject {
     var onVoiceTrigger: (() -> Void)? { get set }
     /// Left/right glasses navigation: +1 for the next hole, −1 for the previous hole.
     var onHoleStep: ((Int) -> Void)? { get set }
+    /// On-HUD fallback action to upload diagnostics immediately.
+    var onSendLogs: (() -> Void)? { get set }
 
     var requiresPairingConfirmation: Bool { get }
 
@@ -50,6 +52,10 @@ protocol GlassesBridging: AnyObject {
 extension GlassesBridging {
     var requiresPairingConfirmation: Bool { false }
     var onHoleStep: ((Int) -> Void)? {
+        get { nil }
+        set {}
+    }
+    var onSendLogs: (() -> Void)? {
         get { nil }
         set {}
     }

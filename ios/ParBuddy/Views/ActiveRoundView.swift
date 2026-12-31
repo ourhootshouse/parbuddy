@@ -13,6 +13,9 @@ struct ActiveRoundView: View {
     @State private var recenterToken = 0
     @State private var hudOffset: CGSize = .zero
     @State private var showGroup = false
+    @State private var sendLogsAlertTitle = ""
+    @State private var sendLogsAlertMessage = ""
+    @State private var showSendLogsAlert = false
     @ObservedObject private var groupPlay = GroupPlayController.shared
 
     var body: some View {
@@ -104,10 +107,16 @@ struct ActiveRoundView: View {
         }
         .confirmationDialog("End this round?", isPresented: $showEndConfirm, titleVisibility: .visible) {
             Button("End Round", role: .destructive) { session.finishRound() }
+                .accessibilityIdentifier("round.confirmEnd")
             Button("Keep Playing", role: .cancel) {}
         }
         .onAppear { session.applyIdleTimer() }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        .alert(sendLogsAlertTitle, isPresented: $showSendLogsAlert) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(sendLogsAlertMessage)
+        }
         .alert("Round", isPresented: Binding(
             get: { session.lastError != nil },
             set: { if !$0 { session.lastError = nil } }
@@ -122,6 +131,7 @@ struct ActiveRoundView: View {
         let yards = GeoMath.displayHoleYards(hole.yards, unit: session.distanceUnit)
         return HStack(spacing: 10) {
             holeStepButton("chevron.left") { session.stepHole(-1) }
+                .accessibilityIdentifier("round.holePrev")
             VStack(spacing: 3) {
                 Text("Hole \(hole.number) · Par \(hole.par) · \(yards.map(String.init) ?? "—") \(session.distanceUnit.abbreviation)")
                     .font(.pbNumber(15, weight: .heavy))
@@ -129,6 +139,7 @@ struct ActiveRoundView: View {
             }
             .frame(maxWidth: .infinity)
             holeStepButton("chevron.right") { session.stepHole(1) }
+                .accessibilityIdentifier("round.holeNext")
             Menu {
                 Button("Recenter map") { recenterToken += 1 }
                 Button("Shot clips") { showGallery = true }
@@ -138,13 +149,31 @@ struct ActiveRoundView: View {
                 if groupPlay.activeGroup != nil {
                     Button("Group & Games") { showGroup = true }
                 }
+                Button("Send logs now") {
+                    Task {
+                        let result = await DiagnosticsUploader.shared.sendNow(note: "round overflow menu")
+                        switch result {
+                        case .success(let id):
+                            sendLogsAlertTitle = "Logs sent"
+                            sendLogsAlertMessage = "Report ID: \(id)"
+                        case .failure(let error):
+                            sendLogsAlertTitle = "Logs queued"
+                            sendLogsAlertMessage = error.localizedDescription
+                        }
+                        showSendLogsAlert = true
+                    }
+                }
+                .accessibilityIdentifier("round.menuSendLogs")
                 Button("End Round", role: .destructive) { showEndConfirm = true }
+                    .accessibilityIdentifier("round.menuEnd")
             } label: {
                 Image(systemName: "ellipsis.circle")
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(PBTheme.ivory)
                     .frame(width: 36, height: 36)
             }
+            .accessibilityIdentifier("round.overflowMenu")
+            .accessibilityLabel("Round menu")
         }
         .foregroundStyle(PBTheme.ivory)
         .padding(.horizontal, 12)
@@ -353,7 +382,7 @@ struct ActiveRoundView: View {
                     .onTapGesture {
                         session.hudPreviewVisible = false
                     }
-                    .padding(.top, 78)
+                    .padding(.top, (!session.holeHazards.isEmpty || !session.layupOptions.isEmpty || session.activeTrackedShot != nil) ? 124 : 78)
                     .padding(.trailing, 12)
             }
             Spacer()

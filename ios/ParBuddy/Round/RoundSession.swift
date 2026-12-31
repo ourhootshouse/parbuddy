@@ -170,6 +170,50 @@ final class RoundSession: ObservableObject {
         glasses.onHoleStep = { [weak self] delta in
             self?.handleGlassesHoleStep(delta)
         }
+        glasses.onSendLogs = { [weak self] in
+            self?.sendLogsFromHUD()
+        }
+    }
+
+    private var lastLoggedGPSDecision: String?
+    private var lastGPSLogTime: Date = .distantPast
+
+    func discardActiveRoundForUITests() {
+        round = nil
+        store.saveActiveRound(nil)
+    }
+
+    func sendLogsFromHUD() {
+        showHUDToast("Sending logs…")
+        Task {
+            let result = await DiagnosticsUploader.shared.sendNow(note: "glasses HUD button")
+            switch result {
+            case .success(let id):
+                showHUDToast("Logs sent · \(id)")
+            case .failure:
+                showHUDToast("Logs queued (offline)")
+            }
+        }
+    }
+
+    private func logGPSDecisionIfNeeded(hole: HoleGeometry, onCourse: Bool, sample: GPSSample?) {
+        let now = Date()
+        let decision: String
+        if let sample {
+            let ageSec = max(0, Int(now.timeIntervalSince(sample.timestamp).rounded()))
+            let accM = Int(sample.horizontalAccuracyMeters.rounded())
+            decision = onCourse
+                ? "on-course (hole \(hole.number), fixAge=\(ageSec)s, acc=\(accM)m)"
+                : "tee-preview (hole \(hole.number), off-course, fixAge=\(ageSec)s, acc=\(accM)m)"
+        } else {
+            decision = "tee-preview (hole \(hole.number), no GPS fix)"
+        }
+        let changed = (lastLoggedGPSDecision?.split(separator: "(").first != decision.split(separator: "(").first)
+        if changed || now.timeIntervalSince(lastGPSLogTime) >= 60 {
+            lastLoggedGPSDecision = decision
+            lastGPSLogTime = now
+            PairingDiagnostics.shared.log("GPS decision: \(decision)")
+        }
     }
 
     var currentHole: HoleGeometry? {
@@ -858,6 +902,7 @@ final class RoundSession: ObservableObject {
         guard let hole = currentHole else { return }
         let unit = distanceUnit
         if usesLiveGPS, let sample = location.sample {
+            logGPSDecisionIfNeeded(hole: hole, onCourse: true, sample: sample)
             yardage = GeoMath.yardages(
                 player: sample.coordinate,
                 hole: hole,
@@ -870,6 +915,7 @@ final class RoundSession: ObservableObject {
             }
             handlePOVAutoCaptureSample(sample)
         } else {
+            logGPSDecisionIfNeeded(hole: hole, onCourse: false, sample: location.sample)
             yardage = GeoMath.teePreviewYardages(hole: hole, unit: unit)
         }
         recenterWaypointIfNeeded()

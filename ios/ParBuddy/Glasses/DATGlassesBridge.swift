@@ -22,6 +22,7 @@ final class DATGlassesBridge: GlassesBridging {
     var onScorePrompt: (() -> Void)?
     var onVoiceTrigger: (() -> Void)?
     var onHoleStep: ((Int) -> Void)?
+    var onSendLogs: (() -> Void)?
 
     private var session: DeviceSession?
     private var display: Display?
@@ -603,6 +604,9 @@ final class DATGlassesBridge: GlassesBridging {
             onCaptureGesture?()
         case .holeStep(let delta):
             onHoleStep?(delta)
+        case .sendLogs:
+            diag.log("Glasses display: Send logs button pressed")
+            onSendLogs?()
         case .wake:
             diag.log("Glasses display: Refresh button pressed; redrawing the HUD")
             shownContent = nil

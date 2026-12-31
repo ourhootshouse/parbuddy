@@ -13,6 +13,7 @@ final class MockGlassesBridge: GlassesBridging {
     var onScorePrompt: (() -> Void)?
     var onVoiceTrigger: (() -> Void)?
     var onHoleStep: ((Int) -> Void)?
+    var onSendLogs: (() -> Void)?
     private(set) var lastHUD: HUDSnapshot?
     private(set) var lastScorePrompt: (hole: Int, par: Int, strokes: Int)?
 

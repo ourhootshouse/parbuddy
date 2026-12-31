@@ -12,6 +12,8 @@ enum GlassesInputAction: Equatable {
     case holeStep(Int)
     /// On-display Refresh button: redraw the HUD without changing the round.
     case wake
+    /// On-display fallback button to upload logs immediately.
+    case sendLogs
     case none
 }
 
@@ -144,6 +146,7 @@ extension GlassesInputAction {
         case .captureClip: return "POV clip"
         case .holeStep(let delta): return delta > 0 ? "next hole" : "previous hole"
         case .wake: return "refresh HUD"
+        case .sendLogs: return "send logs"
         case .none: return "no action"
         }
     }

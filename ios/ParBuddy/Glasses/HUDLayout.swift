@@ -53,6 +53,7 @@ enum HUDLayout {
                 ButtonGroup(alignment: .center) {
                     fallback.button("Voice", .voice)
                     fallback.button("Refresh", .wake)
+                    fallback.button("Send logs", .sendLogs)
                 }
             }
         }

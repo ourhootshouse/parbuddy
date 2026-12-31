@@ -245,3 +245,35 @@ targets:
         GENERATE_INFOPLIST_FILE: true
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/ParBuddy.app/ParBuddy"
         BUNDLE_LOADER: "$(TEST_HOST)"
+
+  ParBuddyUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: ParBuddyUITests
+    dependencies:
+      - target: ParBuddy
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ourhootshouse.parbuddy.uitests
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: true
+        TEST_TARGET_NAME: ParBuddy
+
+schemes:
+  ParBuddy:
+    build:
+      targets:
+        ParBuddy: all
+        ParBuddyTests: [test]
+    test:
+      targets:
+        - ParBuddyTests
+  ParBuddyUITests:
+    build:
+      targets:
+        ParBuddy: all
+        ParBuddyUITests: [test]
+    test:
+      targets:
+        - ParBuddyUITests

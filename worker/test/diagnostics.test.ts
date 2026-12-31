@@ -128,7 +128,7 @@ describe("POST /v1/diagnostics", () => {
 
   it("rate limits repeated uploads from one install", async () => {
     let last = 0;
-    for (let i = 0; i < 31; i++) last = (await upload(sample)).status;
+    for (let i = 0; i < 121; i++) last = (await upload(sample)).status;
     expect(last).toBe(429);
   });
 
@@ -187,5 +187,48 @@ describe("privacy page", () => {
   it("mentions the diagnostics sharing toggle", async () => {
     const res = await handleRequest(new Request("https://parbuddy.test/privacy"), env);
     expect(await res.text()).toContain("Share diagnostics with developer");
+  });
+});
+
+describe("diagnostics checklist, crashReport, and admin delete", () => {
+  it("stores sanitized checklist and crashReport and allows admin deletion", async () => {
+    const res = await upload({
+      ...sample,
+      checklist: [
+        { id: "meta_ai", label: "Meta AI registered", ok: true, detail: "Registered", fix: null },
+        { id: "inputs", label: "Glasses controls", ok: false, detail: "Permission denied at 40.7829, -73.9654", fix: "Enable Inputs in Meta Dev Center" },
+      ],
+      crashReport: "Uncaught NSInvalidArgumentException near lat=40.7829, lon=-73.9654",
+    });
+    expect(res.status).toBe(201);
+    const { reportId } = (await res.json()) as { reportId: string };
+
+    const listRes = await admin("?install=install-abc-123");
+    expect(listRes.status).toBe(200);
+    const listBody = (await listRes.json()) as { reports: Array<{ id: string; checklist: Array<{ id: string; ok: boolean; detail: string }>; crashReport: string }> };
+    expect(listBody.reports).toHaveLength(1);
+    expect(listBody.reports[0].checklist).toHaveLength(2);
+    expect(listBody.reports[0].checklist[1].ok).toBe(false);
+    expect(listBody.reports[0].checklist[1].detail).not.toContain("40.7829");
+    expect(listBody.reports[0].crashReport).toContain("NSInvalidArgumentException");
+    expect(listBody.reports[0].crashReport).not.toContain("40.7829");
+
+    // Unauthorized delete fails
+    const badDel = await handleRequest(new Request(`https://parbuddy.test/v1/admin/diagnostics/${reportId}`, { method: "DELETE" }), env);
+    expect(badDel.status).toBe(401);
+
+    // Authorized delete succeeds
+    const okDel = await handleRequest(
+      new Request(`https://parbuddy.test/v1/admin/diagnostics/${reportId}`, {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${ADMIN}` },
+      }),
+      env,
+    );
+    expect(okDel.status).toBe(200);
+
+    const afterList = await admin("?install=install-abc-123");
+    const afterBody = (await afterList.json()) as { reports: unknown[] };
+    expect(afterBody.reports).toHaveLength(0);
   });
 });

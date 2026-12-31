@@ -184,3 +184,154 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             test
+
+      - name: Build ParBuddyWidgets and ParBuddyWatch targets for Simulator
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          IOS_DEST="$(python3 - <<'PY'
+          import json, subprocess
+          data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
+          for rt, devs in data.get("devices", {}).items():
+              if "iOS" in rt:
+                  for d in devs:
+                      if d.get("isAvailable") and "iPhone" in d.get("name", ""):
+                          print(f"platform=iOS Simulator,id={d['udid']}")
+                          raise SystemExit
+          raise SystemExit("No available iPhone simulator")
+          PY
+          )"
+          WATCH_DEST="$(python3 - <<'PY'
+          import json, subprocess
+          data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
+          for rt, devs in data.get("devices", {}).items():
+              if "watchOS" in rt:
+                  for d in devs:
+                      if d.get("isAvailable") and "Apple Watch" in d.get("name", ""):
+                          print(f"platform=watchOS Simulator,id={d['udid']}")
+                          raise SystemExit
+          print("")
+          PY
+          )"
+          xcodebuild -project ParBuddy.xcodeproj -target ParBuddyWidgets -configuration Debug -destination "$IOS_DEST" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          if [ -n "$WATCH_DEST" ]; then
+            echo "Building ParBuddyWatch and ParBuddyWatchWidgets for $WATCH_DEST"
+            xcodebuild -project ParBuddy.xcodeproj -target ParBuddyWatch -configuration Debug -destination "$WATCH_DEST" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+            xcodebuild -project ParBuddy.xcodeproj -target ParBuddyWatchWidgets -configuration Debug -destination "$WATCH_DEST" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          else
+            echo "No watchOS simulator available on runner; skipping watchOS simulator build"
+          fi
+
+  ios-ui-tests:
+    name: iOS UI tests and screenshots
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Select newest Xcode 26+
+        run: |
+          set -euo pipefail
+          latest=""
+          latest_ver="0"
+          for app in /Applications/Xcode_26*.app /Applications/Xcode.app; do
+            [ -d "$app" ] || continue
+            ver="$("$app/Contents/Developer/usr/bin/xcodebuild" -version | awk '/Xcode/{print $2}')"
+            major="${ver%%.*}"
+            if [ "${major:-0}" -ge 26 ]; then
+              if [ "$(printf '%s\n%s\n' "$latest_ver" "$ver" | sort -V | tail -1)" = "$ver" ]; then
+                latest="$app"
+                latest_ver="$ver"
+              fi
+            fi
+          done
+          sudo xcode-select -s "$latest/Contents/Developer"
+          xcodebuild -version
+
+      - name: Install XcodeGen and generate Xcode project
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          XCODEGEN_VERSION="2.49.1"
+          XCODEGEN_SHA256="85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b"
+          ZIP_PATH="$RUNNER_TEMP/xcodegen.zip"
+          curl -fsSL -o "$ZIP_PATH" "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+          echo "${XCODEGEN_SHA256}  ${ZIP_PATH}" | shasum -a 256 -c -
+          unzip -q "$ZIP_PATH" -d "$RUNNER_TEMP/xcodegen-dist"
+          sudo mkdir -p /usr/local/bin /usr/local/share
+          sudo cp "$RUNNER_TEMP/xcodegen-dist/xcodegen/bin/xcodegen" /usr/local/bin/xcodegen
+          sudo chmod +x /usr/local/bin/xcodegen
+          sudo rm -rf /usr/local/share/xcodegen
+          sudo cp -R "$RUNNER_TEMP/xcodegen-dist/xcodegen/share/xcodegen" /usr/local/share/xcodegen
+          xcodegen generate
+
+      - name: Run ParBuddyUITests and capture screenshots
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          DEST="$(python3 - <<'PY'
+          import json, subprocess
+          data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
+          for rt, devs in data.get("devices", {}).items():
+              if "iOS" in rt:
+                  for d in devs:
+                      if d.get("isAvailable") and "iPhone" in d.get("name", ""):
+                          print(f"platform=iOS Simulator,id={d['udid']}")
+                          raise SystemExit
+          raise SystemExit("No available iPhone simulator")
+          PY
+          )"
+          echo "Using $DEST"
+          rm -rf UITests.xcresult ui-screenshots
+          xcodebuild \
+            -project ParBuddy.xcodeproj \
+            -scheme ParBuddyUITests \
+            -configuration Debug \
+            -destination "$DEST" \
+            -derivedDataPath DerivedDataUI \
+            -resultBundlePath UITests.xcresult \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            test
+
+      - name: Export UI test screenshots from xcresult
+        if: always()
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          mkdir -p ui-screenshots/raw ui-screenshots/steps
+          if [ -d UITests.xcresult ]; then
+            xcrun xcresulttool export attachments --path UITests.xcresult --output-path ui-screenshots/raw || true
+            python3 - <<'PY'
+          import json, pathlib, re, shutil
+          raw = pathlib.Path("ui-screenshots/raw")
+          steps = pathlib.Path("ui-screenshots/steps")
+          manifest = raw / "manifest.json"
+          if manifest.exists():
+              data = json.loads(manifest.read_text())
+              for test in data:
+                  for att in test.get("attachments", []):
+                      src = raw / att.get("exportedFileName", "")
+                      suggested = att.get("suggestedHumanReadableName", "")
+                      if not src.exists() or not suggested:
+                          continue
+                      base = suggested.split("_0_")[0]
+                      if not base.endswith(".png"):
+                          base = base + ".png"
+                      if re.match(r"^\d\d_[A-Za-z0-9_]+\.png$", base):
+                          shutil.copy2(src, steps / base)
+          for p in sorted(steps.glob("*.png")):
+              print("Step screenshot:", p.name, p.stat().st_size, "bytes")
+          PY
+          fi
+
+      - name: Upload UI test screenshots artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-test-screenshots
+          path: ios/ui-screenshots/steps/*.png
+          if-no-files-found: warn

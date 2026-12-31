@@ -17,6 +17,14 @@ struct GlassesHubView: View {
                         AppSettingsButton(session: session)
                     }
                     hardwareHero
+                    GlassesStatusChecklistView(
+                        glassesMode: session.glassesMode,
+                        glassesConnected: session.glasses.isConnected,
+                        supportsDisplay: session.glasses.supportsDisplay
+                    )
+                    .padding(16)
+                    .pbCard()
+                    SendLogsNowButton(source: "glasses_tab")
                     GlassesHUDPreviewCard(
                         snapshot: session.previewSnapshot,
                         mode: $session.hudPreviewMode
@@ -114,10 +122,22 @@ struct GlassesHubView: View {
                 .font(.system(size: 12, weight: .heavy))
                 .foregroundStyle(PBTheme.mute)
             HStack(spacing: 8) {
+                previewButton("← Prev") { session.glasses.onHoleStep?(-1) }
                 previewButton("Cycle Hole") { session.cyclePreviewHole() }
+                previewButton("Next →") { session.glasses.onHoleStep?(1) }
+            }
+            HStack(spacing: 8) {
                 previewButton("Score Prompt") { session.previewScorePrompt() }
+                previewButton("Score −1") { session.glasses.onScoreNudge?(-1) }
+                previewButton("Score +1") { session.glasses.onScoreNudge?(1) }
+                previewButton("Confirm") { session.glasses.onScoreConfirm?() }
+            }
+            HStack(spacing: 8) {
                 previewButton(session.previewSnapshot.sleeping ? "Wake HUD" : "Sleep HUD") {
                     session.togglePreviewSleep()
+                }
+                previewButton("Fallback: Send Logs") {
+                    session.sendLogsFromHUD()
                 }
             }
         }

@@ -9,7 +9,7 @@ const MAX_LINE = 1000;
 const MAX_NOTE = 2000;
 const MAX_FIELD = 300;
 // Per install (and per IP) upload budget.
-const UPLOAD_LIMIT = 30;
+const UPLOAD_LIMIT = 120;
 const UPLOAD_WINDOW_MS = 10 * 60_000;
 // Retention: keep at most this many days of reports.
 const RETENTION_DAYS = 60;
@@ -177,6 +177,26 @@ async function handleUpload(request: Request, env: Env): Promise<Response> {
   const devices = Array.isArray(parsed.devices)
     ? (parsed.devices as unknown[]).slice(0, 20).map((d) => str(d, MAX_FIELD)).filter((d): d is string => !!d)
     : [];
+  const checklist = Array.isArray(parsed.checklist)
+    ? (parsed.checklist as unknown[]).slice(0, 20).flatMap((item) => {
+        if (!item || typeof item !== "object") return [];
+        const obj = item as Record<string, unknown>;
+        const cid = str(obj.id, 60);
+        const label = str(obj.label, 120);
+        if (!cid || !label) return [];
+        const detail = str(obj.detail, MAX_FIELD);
+        const fix = str(obj.fix, MAX_FIELD);
+        return [{
+          id: cid,
+          label,
+          ok: Boolean(obj.ok),
+          detail: detail ? scrubCoordinates(detail) : null,
+          fix: fix ? scrubCoordinates(fix) : null,
+        }];
+      })
+    : [];
+  const crashReportRaw = str(parsed.crashReport, 4000);
+  const crashReport = crashReportRaw ? scrubCoordinates(crashReportRaw) : null;
   const permissions: Record<string, string> = {};
   if (parsed.permissions && typeof parsed.permissions === "object" && !Array.isArray(parsed.permissions)) {
     for (const [k, v] of Object.entries(parsed.permissions as Record<string, unknown>).slice(0, 30)) {
@@ -190,7 +210,7 @@ async function handleUpload(request: Request, env: Env): Promise<Response> {
 
   const payload = {
     reason, appVersion, appBuild, deviceModel, iosVersion, glassesState, sessionState, inputAttachStatus,
-    registration, lastFailure, glassesMode, devices, permissions, note, clientTime, events,
+    registration, lastFailure, glassesMode, devices, permissions, checklist, crashReport, note, clientTime, events,
   };
   const payloadJson = JSON.stringify(payload);
   const id = shortId();
@@ -281,9 +301,25 @@ async function handleAdminList(request: Request, env: Env): Promise<Response> {
   return json({ ok: true, count: reports.length, reports });
 }
 
+async function handleAdminDelete(request: Request, env: Env, id: string): Promise<Response> {
+  if (request.method !== "DELETE") return json({ error: "method_not_allowed" }, 405);
+  const expected = env.DIAG_ADMIN_TOKEN?.trim();
+  if (!expected) return json({ error: "diagnostics_admin_not_configured" }, 503);
+  const auth = request.headers.get("authorization") ?? "";
+  const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+  if (!token || !constantTimeEqual(token, expected)) return json({ error: "unauthorized" }, 401);
+  if (!env.DB) return json({ error: "diagnostics_not_configured" }, 503);
+  const cleanId = str(id, 32);
+  if (!cleanId || !/^[A-Za-z0-9_-]{4,32}$/.test(cleanId)) return json({ error: "invalid_id" }, 400);
+  await env.DB.prepare("DELETE FROM diagnostics_reports WHERE id = ?").bind(cleanId).run();
+  return json({ ok: true, deletedId: cleanId });
+}
+
 export async function handleDiagnosticsRoute(request: Request, env: Env): Promise<Response | null> {
   const path = new URL(request.url).pathname;
   if (path === "/v1/diagnostics") return handleUpload(request, env);
   if (path === "/v1/admin/diagnostics") return handleAdminList(request, env);
+  const delMatch = /^\/v1\/admin\/diagnostics\/([^/]+)$/.exec(path);
+  if (delMatch) return handleAdminDelete(request, env, delMatch[1]);
   return null;
 }

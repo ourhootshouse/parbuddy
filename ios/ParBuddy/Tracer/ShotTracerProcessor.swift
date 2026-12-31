@@ -163,19 +163,29 @@ enum ShotTracerProcessor {
         try? FileManager.default.removeItem(at: destination)
 
         let reader = try AVAssetReader(asset: asset)
-        // Use AVAssetReaderVideoCompositionOutput so portrait preferredTransform is baked upright
-        // and slow-mo / VFR clips decode cleanly with accurate presentation timestamps.
-        let composition = AVMutableVideoComposition(propertiesOf: asset)
-        composition.renderSize = CGSize(width: outW, height: outH)
-        let exportFPS = min(60, max(24, Int32(round(nominalFPS > 0 ? nominalFPS : 30))))
-        composition.frameDuration = CMTime(value: 1, timescale: exportFPS)
-
-        let videoOutput = AVAssetReaderVideoCompositionOutput(
-            videoTracks: [videoTrack],
-            videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA)]
-        )
-        videoOutput.videoComposition = composition
-        videoOutput.alwaysCopiesSampleData = false
+        let videoOutput: AVAssetReaderOutput
+        if transform.isIdentity {
+            // Upright clip: decode directly from the track to avoid unnecessary Metal/CoreImage composition overhead.
+            let trackOutput = AVAssetReaderTrackOutput(
+                track: videoTrack,
+                outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA)]
+            )
+            trackOutput.alwaysCopiesSampleData = false
+            videoOutput = trackOutput
+        } else {
+            // Rotated clip: use AVAssetReaderVideoCompositionOutput so preferredTransform is baked upright.
+            let composition = AVMutableVideoComposition(propertiesOf: asset)
+            composition.renderSize = CGSize(width: outW, height: outH)
+            let exportFPS = min(60, max(24, Int32(round(nominalFPS > 0 ? nominalFPS : 30))))
+            composition.frameDuration = CMTime(value: 1, timescale: exportFPS)
+            let compOutput = AVAssetReaderVideoCompositionOutput(
+                videoTracks: [videoTrack],
+                videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA)]
+            )
+            compOutput.videoComposition = composition
+            compOutput.alwaysCopiesSampleData = false
+            videoOutput = compOutput
+        }
         guard reader.canAdd(videoOutput) else { throw ShotTracerError.unreadableAsset }
         reader.add(videoOutput)
 
@@ -244,6 +254,9 @@ enum ShotTracerProcessor {
             guard let pixelBuffer = CMSampleBufferGetImageBuffer(sample) else { continue }
             var waits = 0
             while !videoInput.isReadyForMoreMediaData {
+                if writer.status == .failed || writer.status == .cancelled {
+                    throw ShotTracerError.exportFailed(writer.error?.localizedDescription ?? "Writer failed")
+                }
                 waits += 1
                 if waits > 500 { throw ShotTracerError.exportFailed("Video writer stalled") }
                 try await Task.sleep(nanoseconds: 5_000_000)

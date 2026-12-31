@@ -31,7 +31,16 @@ enum VoiceListeningState: Equatable, Sendable {
 /// wake-phrase detection ("ParBuddy"), and AirPods/headset remote triggers.
 @MainActor
 final class VoiceScoringController: ObservableObject {
-    @Published private(set) var state: VoiceListeningState = .off
+    @Published private(set) var state: VoiceListeningState = .off {
+        didSet {
+            if state != oldValue {
+                let route = AVAudioSession.sharedInstance().currentRoute
+                let inputs = route.inputs.map { "\($0.portType.rawValue)" }.joined(separator: ",")
+                let outputs = route.outputs.map { "\($0.portType.rawValue)" }.joined(separator: ",")
+                PairingDiagnostics.shared.log("Voice recognizer state: \(oldValue) -> \(state) (in=\(inputs.isEmpty ? "none" : inputs), out=\(outputs.isEmpty ? "none" : outputs))")
+            }
+        }
+    }
     @Published private(set) var activeInputRouteLabel: String = "iPhone Mic"
     @Published private(set) var isUsingGlassesMic: Bool = false
     @Published private(set) var lastHeardTranscript: String = ""

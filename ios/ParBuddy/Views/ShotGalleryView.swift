@@ -50,7 +50,7 @@ struct ShotGalleryView: View {
                 }
             }
             .navigationTitle("Shot clips")
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("shotGallery.done") } }
             .sheet(item: $selected) { clip in
                 ClipDetailView(session: session, clip: clip)
             }
@@ -218,6 +218,7 @@ struct ShotGalleryView: View {
 }
 
 struct ClipDetailView: View {
+    @Environment(\.dismiss) private var dismiss
     @ObservedObject var session: RoundSession
     let clip: ShotClip
 
@@ -279,6 +280,7 @@ struct ClipDetailView: View {
                 }
             }
             .navigationTitle("Shot Tracer")
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("shotTracer.done") } }
             .sheet(isPresented: $showShareClip) {
                 let targetName = currentClip.tracerFileName ?? currentClip.fileName
                 let targetURL = session.store.clipURL(fileName: targetName)

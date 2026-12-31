@@ -203,6 +203,8 @@ struct GroupRoundView: View {
         }
         .buttonStyle(PressableButtonStyle())
         .disabled(!enabled)
+        .accessibilityIdentifier("group.stepper.\(icon)")
+        .accessibilityLabel(icon == "plus" ? "Increase score" : "Decrease score")
     }
 
     private func chevron(_ icon: String) -> some View {
