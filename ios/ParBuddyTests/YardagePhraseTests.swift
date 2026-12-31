@@ -42,7 +42,7 @@ final class YardagePhraseTests: XCTestCase {
             "Hole 2, par 4. I don't have your yardage yet."
         )
         XCTAssertEqual(
-            YardagePhrase(hole: 2, par: 4, center: 150, isStale: true, toPar: "+2").text(),
+            YardagePhrase(hole: 2, par: 4, center: 150, toPar: "+2", isStale: true).text(),
             "Hole 2, par 4. The GPS signal is weak right now. Try again in a moment. You're 2 over par."
         )
         XCTAssertEqual(
