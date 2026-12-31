@@ -5,6 +5,7 @@ import { dataDeletionPage, homePage, mwdatCallbackPage, privacyPage, termsPage }
 import { clientKey, rateLimit } from "./rateLimit";
 import { handleSocialRoute, type SocialDeps } from "./social";
 import { handleConditionsRoute } from "./conditions";
+import { handleGroupRoute } from "./group";
 import type { CourseDetail, CourseSummary, Env } from "./types";
 import { looksLikeGpsBreadcrumb, parseOptionalCoord, sanitizeCourseId, sanitizeQuery } from "./validate";
 
@@ -199,6 +200,8 @@ export async function handleRequest(
     return json({ error: "rate_limited" }, 429, { "retry-after": String(limited.retryAfterSec) });
   }
 
+  const groupResponse = await handleGroupRoute(request, env, ctx, { apnsFetch: socialDeps?.apnsFetch });
+  if (groupResponse) return groupResponse;
   const socialResponse = await handleSocialRoute(request, env, ctx, socialDeps);
   if (socialResponse) return socialResponse;
 

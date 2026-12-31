@@ -12,6 +12,8 @@ struct ActiveRoundView: View {
     @State private var showEndConfirm = false
     @State private var recenterToken = 0
     @State private var hudOffset: CGSize = .zero
+    @State private var showGroup = false
+    @ObservedObject private var groupPlay = GroupPlayController.shared
 
     var body: some View {
         ZStack {
@@ -71,6 +73,18 @@ struct ActiveRoundView: View {
         .sheet(isPresented: $showScorecard) {
             ScorecardView(session: session)
         }
+        .sheet(isPresented: $showGroup) {
+            if let group = groupPlay.activeGroup {
+                GroupRoundView(groupId: group.id, initialHole: session.round?.currentHole)
+            }
+        }
+        .onAppear {
+            groupPlay.attach(to: session.round)
+            groupPlay.mirrorMyScore(round: session.round)
+        }
+        .onChange(of: session.round?.scores) { _, _ in
+            groupPlay.mirrorMyScore(round: session.round)
+        }
         .sheet(isPresented: $showGallery) {
             ShotGalleryView(session: session)
         }
@@ -121,6 +135,9 @@ struct ActiveRoundView: View {
                 Button("Scorecard") { showScorecard = true }
                 Button("Club Distances") { showClubDistances = true }
                 Button("My Bag") { showBag = true }
+                if groupPlay.activeGroup != nil {
+                    Button("Group & Games") { showGroup = true }
+                }
                 Button("End Round", role: .destructive) { showEndConfirm = true }
             } label: {
                 Image(systemName: "ellipsis.circle")
@@ -301,6 +318,11 @@ struct ActiveRoundView: View {
                 fill: session.voiceController.state.isActive ? PBTheme.sage.opacity(0.32) : PBTheme.interactive
             ) {
                 session.triggerPushToTalk()
+            }
+            if groupPlay.activeGroup != nil {
+                dockButton("Group", icon: "person.3.fill", fill: PBTheme.interactive) {
+                    showGroup = true
+                }
             }
             dockButton(
                 session.speaker.isSpeaking ? "Stop" : "Speak",

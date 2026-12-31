@@ -48,6 +48,9 @@ struct ScorecardView: View {
                                     showRecap = true
                                 }
                             }
+                            if let group = GroupRoundStore.shared.group(forRound: round.id) {
+                                GroupScorecardSection(group: group)
+                            }
                             legend
                         }
                         .padding(18)

@@ -14,6 +14,7 @@ struct RootView: View {
     @State private var tab: AppTab = .play
     @ObservedObject private var diagnostics = PairingDiagnostics.shared
     @ObservedObject private var social = SocialStore.shared
+    @ObservedObject private var groupPlay = GroupPlayController.shared
 
     var body: some View {
         Group {
@@ -45,11 +46,17 @@ struct RootView: View {
         }
         .preferredColorScheme(.dark)
         .onOpenURL { url in
+            if groupPlay.handleURL(url) {
+                return
+            }
             if social.handleInviteURL(url) {
                 tab = .friends
                 return
             }
             Task { await session.handleOpenURL(url) }
+        }
+        .sheet(isPresented: $groupPlay.showJoinSheet) {
+            GroupJoinView()
         }
         .alert("Couldn't connect to your glasses", isPresented: $diagnostics.showFailureAlert, presenting: diagnostics.failure) { _ in
             Button("OK", role: .cancel) {}

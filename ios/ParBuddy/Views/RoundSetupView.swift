@@ -17,6 +17,10 @@ struct RoundSetupView: View {
     @State private var shareLiveWithFriends = true
     @State private var glassesMode: GlassesHUDMode = .simulated
     @State private var voiceAnnouncements = true
+    @State private var groupEnabled = false
+    @State private var groupPlayers: [GroupPlayer] = []
+    @State private var groupGames: [SideGame] = []
+    @State private var groupSync = true
 
     init(session: RoundSession, course: CourseDetail) {
         self.session = session
@@ -38,6 +42,7 @@ struct RoundSetupView: View {
                     hero
                     teeSelector
                     formatCard
+                    groupCard
                     settingsCard
                     trackingCard
                 }
@@ -167,6 +172,17 @@ struct RoundSetupView: View {
         .pbCard()
     }
 
+    private var groupCard: some View {
+        GroupPlaySetupCard(
+            course: course,
+            teeId: $teeId,
+            enabled: $groupEnabled,
+            players: $groupPlayers,
+            games: $groupGames,
+            syncWithFriends: $groupSync
+        )
+    }
+
     private var settingsCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("SETTINGS")
@@ -252,6 +268,15 @@ struct RoundSetupView: View {
                         shareLiveWithFriends: shareLiveWithFriends
                     )
                 )
+                if groupEnabled, groupPlayers.count >= 2 {
+                    GroupPlayController.shared.pendingDraft = GroupSetupDraft(
+                        players: groupPlayers,
+                        games: groupGames,
+                        syncWithFriends: groupSync
+                    )
+                } else {
+                    GroupPlayController.shared.pendingDraft = nil
+                }
                 session.startRound(course: course, setup: setup)
             }
             .padding(.horizontal, 18)
