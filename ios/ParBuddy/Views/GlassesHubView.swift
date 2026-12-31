@@ -2,6 +2,7 @@ import SwiftUI
 
 struct GlassesHubView: View {
     @ObservedObject var session: RoundSession
+    @ObservedObject private var diagnostics = PairingDiagnostics.shared
 
     var body: some View {
         ZStack {
@@ -19,6 +20,9 @@ struct GlassesHubView: View {
                     previewControls
                     simulateCard
                     pairCard
+                    GlassesDiagnosticsLink()
+                        .padding(16)
+                        .pbCard()
                     if session.permissionDenied {
                         Text("Camera permission was denied. Recording stays off until you allow it. You can still film a swing with this iPhone or import one from Photos.")
                             .font(.system(size: 14, weight: .medium))
@@ -121,6 +125,11 @@ struct GlassesHubView: View {
             Text("PAIR HARDWARE")
                 .font(.system(size: 12, weight: .heavy))
                 .foregroundStyle(PBTheme.mute)
+            if let failure = diagnostics.failure {
+                Text(failure.message)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(PBTheme.coral)
+            }
             Text(session.glassesStatus)
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(PBTheme.ivory)

@@ -17,7 +17,8 @@ final class MockGlassesBridge: GlassesBridging {
     func configure() {}
 
     func handleOpenURL(_ url: URL) async {
-        _ = DeepLinkValidator.isValidMetaCallback(url)
+        let valid = DeepLinkValidator.isValidMetaCallback(url)
+        PairingDiagnostics.shared.log("Simulated callback received: \(PairingDiagnosticsFormat.redactedURL(url)); accepted=\(valid)")
     }
 
     var requiresPairingConfirmation: Bool { false }
@@ -28,6 +29,7 @@ final class MockGlassesBridge: GlassesBridging {
     }
 
     func beginRegistration() async {
+        PairingDiagnostics.shared.log("Simulated registration; Meta AI was not opened")
         await connect()
     }
 

@@ -195,6 +195,8 @@ struct RoundSetupView: View {
                     .labelsHidden()
                     .tint(PBTheme.emerald)
             }
+            Divider()
+            GlassesDiagnosticsLink()
         }
         .padding(16)
         .pbCard()

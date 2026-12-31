@@ -429,6 +429,8 @@ final class RoundSession: ObservableObject {
     }
 
     func requestPairing() {
+        PairingDiagnostics.shared.beginAttempt()
+        PairingDiagnostics.shared.log("Register tapped; glasses mode=\(glassesMode)")
         if glasses.requiresPairingConfirmation || glassesMode != .live {
             showPairingConfirmation = true
             return
@@ -437,6 +439,7 @@ final class RoundSession: ObservableObject {
     }
 
     func confirmPairing() async {
+        PairingDiagnostics.shared.log("User confirmed pairing; switching to live glasses")
         showPairingConfirmation = false
         setGlassesMode(.live)
         await glasses.beginRegistration()
@@ -444,6 +447,7 @@ final class RoundSession: ObservableObject {
     }
 
     func useSimulatedGlassesInstead() {
+        PairingDiagnostics.shared.log("User chose simulated glasses instead of pairing")
         showPairingConfirmation = false
         setGlassesMode(.simulated)
     }
