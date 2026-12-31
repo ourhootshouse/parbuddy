@@ -166,6 +166,14 @@ final class ParBuddyUITests: XCTestCase {
         XCTAssertTrue(endRound.waitForExistence(timeout: 4), "End Round should be in overflow menu")
         tapMenuItem(endRound, menuButton: menuBtn)
         let confirmEnd = app.buttons.matching(identifier: "round.confirmEnd").firstMatch
+        if !confirmEnd.waitForExistence(timeout: 3) {
+            // A menu tap can be reported as delivered without activating the item.
+            if !endRound.exists {
+                menuBtn.tap()
+            }
+            XCTAssertTrue(endRound.waitForExistence(timeout: 4), "End Round should be in overflow menu")
+            endRound.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
         XCTAssertTrue(confirmEnd.waitForExistence(timeout: 4), "End Round confirmation should appear")
         if confirmEnd.isHittable {
             confirmEnd.tap()
