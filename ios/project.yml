@@ -77,9 +77,11 @@ targets:
         LSRequiresIPhoneOS: true
         NSBluetoothAlwaysUsageDescription: ParBuddy uses Bluetooth to connect to Meta Ray-Ban glasses for the distance HUD and shot clips.
         NSBluetoothPeripheralUsageDescription: ParBuddy uses Bluetooth to connect to Meta Ray-Ban glasses.
-        NSCameraUsageDescription: ParBuddy uses the camera so Mock Device Kit can simulate a glasses feed in Simulator.
+        NSCameraUsageDescription: ParBuddy uses the camera to record golf swings for Shot Tracer videos.
+        NSMicrophoneUsageDescription: ParBuddy uses the microphone when you record a golf swing video with this iPhone.
         NSLocationWhenInUseUsageDescription: ParBuddy uses your location on this iPhone to show front, center, and back yardages. Location is not uploaded as a GPS trail.
         NSLocalNetworkUsageDescription: ParBuddy uses the local network to stream shot clips from your glasses over Wi-Fi.
+        NSPhotoLibraryUsageDescription: ParBuddy uses your photo library so you can import golf swing videos for Shot Tracer.
         NSPhotoLibraryAddUsageDescription: ParBuddy saves shot clips and tracer videos to Photos when you tap Save.
         NSSpeechRecognitionUsageDescription: ParBuddy includes Meta Wearables SDK support for optional hands-free voice input with Meta Ray-Ban glasses.
         NSBonjourServices:

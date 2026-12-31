@@ -152,7 +152,6 @@ struct ActiveRoundView: View {
                 icon: session.isRecording ? "record.circle" : "video.fill",
                 fill: session.isRecording ? PBTheme.coral : PBTheme.interactive
             ) {
-                Task { await session.recordShotClip() }
                 showGallery = true
             }
             dockButton("HUD", icon: "eyeglasses", fill: session.glassesMode == .simulated ? PBTheme.emerald.opacity(0.28) : PBTheme.interactive) {

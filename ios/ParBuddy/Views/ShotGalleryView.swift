@@ -1,58 +1,39 @@
+import AVFoundation
 import AVKit
+import PhotosUI
 import SwiftUI
+import UIKit
 
 struct ShotGalleryView: View {
     @ObservedObject var session: RoundSession
     @Environment(\.dismiss) private var dismiss
     @State private var selected: ShotClip?
+    @State private var showCamera = false
+    @State private var showCameraUnavailable = false
+    @State private var pickerItem: PhotosPickerItem?
+    @State private var importing = false
+    @State private var importError: String?
 
     var body: some View {
         NavigationStack {
             ZStack {
                 FairwayBackground()
-                if (session.round?.clips ?? []).isEmpty {
-                    EmptyStateCard(
-                        icon: "video.fill",
-                        title: "No shot clips yet",
-                        message: session.isRecording
-                            ? "Recording \(session.recordingRemaining)s…"
-                            : "Tap Clip during a round to capture an 8-second swing, then trace the ball on this iPhone."
-                    )
-                    .padding(18)
-                } else {
-                    ScrollView {
-                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                            ForEach(session.round?.clips ?? []) { clip in
-                                Button {
-                                    PBHaptics.tap()
-                                    selected = clip
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 8) {
-                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                            .fill(PBTheme.interactive)
-                                            .frame(height: 120)
-                                            .overlay(
-                                                Image(systemName: "play.circle.fill")
-                                                    .font(.system(size: 32))
-                                                    .foregroundStyle(PBTheme.emerald)
-                                            )
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                                    .stroke(PBTheme.hairline, lineWidth: 1)
-                                            )
-                                        Text("Hole \(clip.hole)")
-                                            .font(.pbNumber(16, weight: .bold))
-                                            .foregroundStyle(PBTheme.ivory)
-                                        if clip.tracerFileName != nil {
-                                            MetaPill(text: "Traced", tint: PBTheme.amber)
-                                        }
-                                    }
-                                }
-                                .buttonStyle(PressableButtonStyle())
-                            }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        captureActions
+                        if (session.round?.clips ?? []).isEmpty {
+                            EmptyStateCard(
+                                icon: "video.fill",
+                                title: "No shot clips yet",
+                                message: session.isRecording
+                                    ? "Recording \(session.recordingRemaining)s from the glasses camera…"
+                                    : "Film a real swing with this iPhone, or import one from Photos, then trace the ball on this phone."
+                            )
+                        } else {
+                            clipGrid
                         }
-                        .padding(16)
                     }
+                    .padding(16)
                 }
             }
             .navigationTitle("Shot clips")
@@ -60,6 +41,160 @@ struct ShotGalleryView: View {
             .sheet(item: $selected) { clip in
                 ClipDetailView(session: session, clip: clip)
             }
+            .fullScreenCover(isPresented: $showCamera) {
+                CameraMoviePicker { url in
+                    showCamera = false
+                    guard let url else { return }
+                    Task { await ingest(url, kind: .iPhoneCamera) }
+                }
+                .ignoresSafeArea()
+            }
+            .alert("Camera unavailable", isPresented: $showCameraUnavailable) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("This device cannot open the iPhone camera. Import a swing from Photos, or try again on a real iPhone.")
+            }
+            .alert("Could not import swing", isPresented: Binding(
+                get: { importError != nil },
+                set: { if !$0 { importError = nil } }
+            )) {
+                Button("OK", role: .cancel) { importError = nil }
+            } message: {
+                Text(importError ?? "")
+            }
+            .onChange(of: pickerItem) { _, item in
+                guard let item else { return }
+                Task { await importFromPhotos(item) }
+            }
+        }
+    }
+
+    private var captureActions: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            PrimaryCTA(title: "Record with iPhone Camera", icon: "camera.fill") {
+                if CameraCaptureAvailability.isCameraAvailable {
+                    showCamera = true
+                } else {
+                    showCameraUnavailable = true
+                }
+            }
+            PhotosPicker(selection: $pickerItem, matching: .videos) {
+                HStack(spacing: 8) {
+                    Image(systemName: "photo.on.rectangle")
+                        .font(.system(size: 16, weight: .bold))
+                    Text(importing ? "Importing…" : "Import Swing from Photos")
+                        .font(.system(size: 16, weight: .heavy))
+                }
+                .foregroundStyle(PBTheme.ivory)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(PBTheme.hairline, lineWidth: 1)
+                )
+            }
+            .disabled(importing)
+            .buttonStyle(PressableButtonStyle())
+
+            if session.canRecordWithGlassesCamera {
+                Button {
+                    PBHaptics.confirm()
+                    Task {
+                        if let clip = await session.recordGlassesShotClip() {
+                            selected = clip
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "eyeglasses")
+                        Text(session.isRecording ? "Recording \(session.recordingRemaining)s…" : "Meta Glasses Camera")
+                            .font(.system(size: 15, weight: .bold))
+                    }
+                    .foregroundStyle(PBTheme.ivory)
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .background(PBTheme.interactive, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(PressableButtonStyle())
+                .disabled(session.isRecording)
+            }
+
+            if session.showsSimulatorDemoClip {
+                Button {
+                    PBHaptics.tap()
+                    Task {
+                        if let clip = await session.loadSimulatorDemoClip() {
+                            selected = clip
+                        }
+                    }
+                } label: {
+                    Text("Load Simulator Demo Clip")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(PBTheme.mute)
+                        .frame(maxWidth: .infinity, minHeight: 32)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(14)
+        .pbCard()
+    }
+
+    private var clipGrid: some View {
+        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+            ForEach(session.round?.clips ?? []) { clip in
+                Button {
+                    PBHaptics.tap()
+                    selected = clip
+                } label: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(PBTheme.interactive)
+                            .frame(height: 120)
+                            .overlay(
+                                Image(systemName: "play.circle.fill")
+                                    .font(.system(size: 32))
+                                    .foregroundStyle(PBTheme.emerald)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .stroke(PBTheme.hairline, lineWidth: 1)
+                            )
+                        Text("Hole \(clip.hole)")
+                            .font(.pbNumber(16, weight: .bold))
+                            .foregroundStyle(PBTheme.ivory)
+                        if clip.tracerFileName != nil {
+                            MetaPill(text: "Traced", tint: PBTheme.amber)
+                        }
+                    }
+                }
+                .buttonStyle(PressableButtonStyle())
+            }
+        }
+    }
+
+    private func ingest(_ url: URL, kind: ShotCaptureSource) async {
+        do {
+            let clip = try session.ingestShotVideo(from: url, sourceKind: kind)
+            selected = clip
+        } catch {
+            importError = error.localizedDescription
+        }
+    }
+
+    private func importFromPhotos(_ item: PhotosPickerItem) async {
+        importing = true
+        defer {
+            importing = false
+            pickerItem = nil
+        }
+        do {
+            guard let movie = try await item.loadTransferable(type: MovieFile.self) else {
+                importError = "That Photos item is not a video ParBuddy can trace."
+                return
+            }
+            await ingest(movie.url, kind: .photosLibrary)
+        } catch {
+            importError = error.localizedDescription
         }
     }
 }
@@ -69,50 +204,131 @@ struct ClipDetailView: View {
     let clip: ShotClip
     @State private var tracing = false
     @State private var player: AVPlayer?
-    @State private var manualMode = false
-    @State private var seeds: [CGPoint] = []
+    @State private var adjusting = false
+    @State private var poster: UIImage?
+    @State private var startHandle = ShotTracerMath.defaultHandles.start
+    @State private var apexHandle = ShotTracerMath.defaultHandles.apex
+    @State private var landHandle = ShotTracerMath.defaultHandles.land
+    @State private var previewArc: BezierArc?
 
     var body: some View {
         NavigationStack {
             ZStack {
                 Color.black.ignoresSafeArea()
                 VStack(spacing: 14) {
-                    if let player {
-                        VideoPlayer(player: player)
-                            .frame(maxHeight: 420)
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    }
-                    if manualMode {
-                        Text("Tap launch, apex, then landing")
+                    videoStage
+                    if adjusting {
+                        Text("Drag Start, Apex, and Land onto the swing, then export the tracer.")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(PBTheme.amber)
+                            .multilineTextAlignment(.center)
                     }
-                    HStack(spacing: 8) {
-                        galleryAction(tracing ? "Tracing…" : "Trace Shot") {
-                            Task { await trace(manual: nil) }
-                        }
-                        .disabled(tracing)
-                        galleryAction("Adjust arc") { manualMode = true; seeds = [] }
-                        galleryAction("Save") { Task { await session.saveClipToPhotos(clip) } }
-                    }
+                    actionRow
                     Spacer()
                 }
                 .padding()
             }
+            .navigationTitle("Shot Tracer")
             .onAppear {
-                let name = clip.tracerFileName ?? clip.fileName
-                player = AVPlayer(url: session.store.clipURL(fileName: name))
+                reloadPlayer()
+                Task { poster = await ShotTracerProcessor.thumbnail(for: session.store.clipURL(fileName: clip.fileName)) }
             }
-            .gesture(
-                DragGesture(minimumDistance: 0).onEnded { value in
-                    guard manualMode else { return }
-                    seeds.append(value.location)
-                    if seeds.count == 3 {
-                        Task { await trace(manual: seeds) }
-                    }
-                }
-            )
         }
+    }
+
+    private var videoStage: some View {
+        GeometryReader { geo in
+            ZStack {
+                if adjusting, let poster {
+                    Image(uiImage: poster)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: geo.size.width, height: geo.size.height)
+                } else if let player {
+                    VideoPlayer(player: player)
+                }
+                if adjusting {
+                    TracerArcCanvas(arc: currentArc, progress: 1)
+                    handleLayer(in: geo.size)
+                } else if let previewArc {
+                    TracerArcCanvas(arc: previewArc, progress: 1)
+                        .allowsHitTesting(false)
+                }
+            }
+            .coordinateSpace(name: "tracerStage")
+        }
+        .frame(height: 420)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private var actionRow: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                galleryAction(tracing ? "Tracing…" : "Trace Shot") {
+                    Task { await traceAuto() }
+                }
+                .disabled(tracing)
+                galleryAction(adjusting ? "Adjusting…" : "Adjust Arc") {
+                    player?.pause()
+                    adjusting = true
+                    previewArc = currentArc
+                }
+            }
+            HStack(spacing: 8) {
+                galleryAction("Export Tracer Video") {
+                    Task { await exportManualArc() }
+                }
+                .disabled(tracing)
+                galleryAction("Save to Photos") {
+                    Task { await session.saveClipToPhotos(currentClip) }
+                }
+            }
+        }
+    }
+
+    private var currentClip: ShotClip {
+        session.round?.clips.first(where: { $0.id == clip.id }) ?? clip
+    }
+
+    private var currentArc: BezierArc {
+        let handles = ShotTracerMath.normalizedHandles(start: startHandle, apex: apexHandle, land: landHandle)
+        return ShotTracerMath.arcFromManualSeeds(launch: handles.0, apex: handles.1, landing: handles.2)
+    }
+
+    private func handleLayer(in size: CGSize) -> some View {
+        ZStack {
+            dragHandle(title: "Start", point: $startHandle, color: PBTheme.emerald, in: size)
+            dragHandle(title: "Apex", point: $apexHandle, color: PBTheme.amber, in: size)
+            dragHandle(title: "Land", point: $landHandle, color: PBTheme.coral, in: size)
+        }
+    }
+
+    private func dragHandle(title: String, point: Binding<TracePoint>, color: Color, in size: CGSize) -> some View {
+        let x = point.wrappedValue.x * size.width
+        let y = point.wrappedValue.y * size.height
+        return VStack(spacing: 4) {
+            Circle()
+                .fill(color)
+                .frame(width: 22, height: 22)
+                .overlay(Circle().stroke(Color.white, lineWidth: 2))
+                .shadow(color: color.opacity(0.9), radius: 10)
+            Text(title)
+                .font(.system(size: 10, weight: .heavy))
+                .foregroundStyle(PBTheme.ivory)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Color.black.opacity(0.55), in: Capsule())
+        }
+        .position(x: x, y: y)
+        .gesture(
+            DragGesture(coordinateSpace: .named("tracerStage"))
+                .onChanged { value in
+                    point.wrappedValue.x = ShotTracerMath.clampHandle(value.location.x / max(size.width, 1))
+                    point.wrappedValue.y = ShotTracerMath.clampHandle(value.location.y / max(size.height, 1))
+                    previewArc = currentArc
+                }
+        )
+        .accessibilityLabel("\(title) arc handle")
     }
 
     private func galleryAction(_ title: String, action: @escaping () -> Void) -> some View {
@@ -129,28 +345,97 @@ struct ClipDetailView: View {
         .buttonStyle(PressableButtonStyle())
     }
 
-    private func trace(manual: [CGPoint]?) async {
+    private func reloadPlayer() {
+        let latest = currentClip
+        let name = latest.tracerFileName ?? latest.fileName
+        player = AVPlayer(url: session.store.clipURL(fileName: name))
+    }
+
+    private func traceAuto() async {
         tracing = true
         defer { tracing = false }
         let url = session.store.clipURL(fileName: clip.fileName)
-        let result: TracerResult?
-        if let manual, manual.count == 3 {
-            let pts = manual.map { TracePoint(x: min(max($0.x / 360, 0), 1), y: min(max($0.y / 640, 0), 1), t: 0) }
-            result = await ShotTracerProcessor.process(video: url, manual: (pts[0], pts[1], pts[2]))
-        } else {
-            result = await ShotTracerProcessor.process(video: url)
-            if result == nil { manualMode = true }
+        guard let result = await ShotTracerProcessor.process(video: url) else {
+            adjusting = true
+            player?.pause()
+            return
         }
-        guard let result else { return }
+        startHandle = result.arc.start
+        apexHandle = result.arc.apex
+        landHandle = result.arc.end
+        previewArc = result.arc
+        await export(arc: result.arc)
+    }
+
+    private func exportManualArc() async {
+        adjusting = true
+        await export(arc: currentArc)
+    }
+
+    private func export(arc: BezierArc) async {
+        tracing = true
+        defer { tracing = false }
+        let url = session.store.clipURL(fileName: clip.fileName)
         let name = "tracer-\(clip.id.uuidString).mp4"
         let output = session.store.clipURL(fileName: name)
         do {
-            try await ShotTracerProcessor.exportTracedVideo(source: url, arc: result.arc, to: output)
+            try await ShotTracerProcessor.exportTracedVideo(source: url, arc: arc, to: output)
             session.attachTracer(clip: clip, fileName: name)
-            player = AVPlayer(url: output)
+            previewArc = arc
+            adjusting = false
+            reloadPlayer()
         } catch {
             session.lastError = error.localizedDescription
         }
-        manualMode = false
+    }
+}
+
+struct TracerArcCanvas: View {
+    let arc: BezierArc
+    var progress: Double = 1
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 24, paused: progress < 0.88)) { timeline in
+            Canvas { context, size in
+                draw(in: &context, size: size, date: timeline.date)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func draw(in context: inout GraphicsContext, size: CGSize, date: Date) {
+        let steps = 48
+        let last = max(1, Int(Double(steps) * min(max(progress, 0), 1)))
+        var bloom = Path()
+        var core = Path()
+        for i in 0...last {
+            let t = Double(i) / Double(steps)
+            let point = ShotTracerMath.point(on: arc, t: t)
+            let cg = CGPoint(x: point.x * size.width, y: point.y * size.height)
+            if i == 0 {
+                bloom.move(to: cg)
+                core.move(to: cg)
+            } else {
+                bloom.addLine(to: cg)
+                core.addLine(to: cg)
+            }
+        }
+        context.stroke(
+            bloom,
+            with: .color(PBTheme.emerald.opacity(0.55)),
+            style: StrokeStyle(lineWidth: 11, lineCap: .round, lineJoin: .round)
+        )
+        context.stroke(
+            core,
+            with: .color(.white),
+            style: StrokeStyle(lineWidth: 3.2, lineCap: .round, lineJoin: .round)
+        )
+        if progress > 0.88 {
+            let pulse = 0.5 + 0.5 * abs(sin(date.timeIntervalSinceReferenceDate * 6))
+            let land = CGPoint(x: arc.end.x * size.width, y: arc.end.y * size.height)
+            let radius = 8 + pulse * 7
+            let ring = Path(ellipseIn: CGRect(x: land.x - radius, y: land.y - radius, width: radius * 2, height: radius * 2))
+            context.stroke(ring, with: .color(PBTheme.emerald.opacity(0.85)), lineWidth: 2)
+        }
     }
 }

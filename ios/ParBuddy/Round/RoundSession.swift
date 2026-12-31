@@ -27,6 +27,7 @@ final class RoundSession: ObservableObject {
         toPar: "E", recording: false, sleeping: false, gpsWarning: false
     )
     @Published var previewHole = 7
+    @Published var hudPreviewMode: HUDPreviewMode = .default
 
     let store: RoundStore
     let location = LocationService()
@@ -96,6 +97,22 @@ final class RoundSession: ObservableObject {
         }
     }
 
+    var canRecordWithGlassesCamera: Bool {
+        #if targetEnvironment(simulator)
+        return false
+        #else
+        return ShotCapturePolicy.showsMetaGlassesCamera(mode: glassesMode, glassesConnected: glasses.isConnected)
+        #endif
+    }
+
+    var showsSimulatorDemoClip: Bool {
+        #if targetEnvironment(simulator)
+        return ShotCapturePolicy.showsSimulatorDemoClip(isSimulator: true)
+        #else
+        return ShotCapturePolicy.showsSimulatorDemoClip(isSimulator: false)
+        #endif
+    }
+
     var defaultRoundSettings: RoundSettings {
         RoundSettings(
             glassesHUDMode: glassesMode,
@@ -106,7 +123,7 @@ final class RoundSession: ObservableObject {
     func bindGlassesCallbacks() {
         glasses.onWake = { [weak self] in self?.wakeHUD() }
         glasses.onCaptureGesture = { [weak self] in
-            Task { await self?.recordShotClip() }
+            Task { await self?.recordGlassesShotClip() }
         }
         glasses.onScoreNudge = { [weak self] delta in
             self?.handleGlassesScoreNudge(delta)
@@ -501,8 +518,13 @@ final class RoundSession: ObservableObject {
         defaults.set(voiceAnnouncementsEnabled, forKey: Self.voiceKey)
     }
 
-    func recordShotClip() async {
-        guard var round, let hole = currentHole, !isRecording else { return }
+    /// Records from connected Meta Ray-Ban glasses. Never writes a synthetic placeholder clip.
+    func recordGlassesShotClip() async -> ShotClip? {
+        guard canRecordWithGlassesCamera else {
+            lastError = "Connect Meta Ray-Ban glasses to record from the glasses camera, or film the swing with this iPhone."
+            return nil
+        }
+        guard var round, let hole = currentHole, !isRecording else { return nil }
         isRecording = true
         recordingRemaining = 8
         lastError = nil
@@ -515,24 +537,66 @@ final class RoundSession: ObservableObject {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
         }
+        var recorded = false
         do {
             try await glasses.recordShotClip(to: url, seconds: 8, onFrame: nil)
+            recorded = FileManager.default.fileExists(atPath: url.path)
         } catch GlassesBridgeError.permissionDenied {
             permissionDenied = true
             lastError = GlassesBridgeError.permissionDenied.localizedDescription
-            try? await SyntheticClipFactory.writeDemoClip(to: url, seconds: 6)
         } catch {
             lastError = error.localizedDescription
-            try? await SyntheticClipFactory.writeDemoClip(to: url, seconds: 6)
         }
         countdown.cancel()
+        isRecording = false
+        recordingRemaining = 0
+        glassesStatus = glasses.statusText
+        guard recorded else {
+            try? FileManager.default.removeItem(at: url)
+            if lastError == nil {
+                lastError = "The glasses camera did not save a swing clip."
+            }
+            return nil
+        }
         let clip = ShotClip(id: UUID(), hole: hole.number, createdAt: Date(), fileName: fileName, tracerFileName: nil)
         round.clips.insert(clip, at: 0)
         self.round = round
         persist()
-        isRecording = false
-        recordingRemaining = 0
-        glassesStatus = glasses.statusText
+        return clip
+    }
+
+    @discardableResult
+    func ingestShotVideo(from source: URL, sourceKind: ShotCaptureSource) throws -> ShotClip {
+        guard var round else { throw ShotClipImportError.missingRound }
+        let holeNumber = currentHole?.number ?? round.currentHole
+        let fileName = ShotClipImport.destinationFileName(hole: holeNumber, source: source)
+        let destination = store.clipURL(fileName: fileName)
+        try ShotClipImport.copyVideo(from: source, to: destination)
+        let clip = ShotClip(id: UUID(), hole: holeNumber, createdAt: Date(), fileName: fileName, tracerFileName: nil)
+        round.clips.insert(clip, at: 0)
+        self.round = round
+        persist()
+        lastError = nil
+        _ = sourceKind
+        return clip
+    }
+
+    func loadSimulatorDemoClip() async -> ShotClip? {
+        guard showsSimulatorDemoClip else { return nil }
+        guard round != nil else {
+            lastError = ShotClipImportError.missingRound.localizedDescription
+            return nil
+        }
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("parbuddy-demo-\(UUID().uuidString).mp4")
+        do {
+            try await SyntheticClipFactory.writeDemoClip(to: temp, seconds: 1.4)
+            let clip = try ingestShotVideo(from: temp, sourceKind: .simulatorDemo)
+            try? FileManager.default.removeItem(at: temp)
+            return clip
+        } catch {
+            lastError = error.localizedDescription
+            return nil
+        }
     }
 
     func saveClipToPhotos(_ clip: ShotClip) async {

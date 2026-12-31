@@ -325,6 +325,43 @@ struct HUDSnapshot: Equatable, Sendable {
     var unit: DistanceUnit = .yards
 }
 
+enum HUDPreviewMode: String, CaseIterable, Identifiable, Sendable {
+    case throughTheLens
+    case rawOptical
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .throughTheLens: return "Through the Lens"
+        case .rawOptical: return "Raw Optical"
+        }
+    }
+
+    static let `default`: HUDPreviewMode = .throughTheLens
+}
+
+enum ShotCaptureSource: String, Sendable {
+    case iPhoneCamera
+    case photosLibrary
+    case metaGlasses
+    case simulatorDemo
+}
+
+enum ShotCapturePolicy {
+    static func showsMetaGlassesCamera(mode: GlassesHUDMode, glassesConnected: Bool) -> Bool {
+        mode == .live && glassesConnected
+    }
+
+    static func showsSimulatorDemoClip(isSimulator: Bool) -> Bool {
+        isSimulator
+    }
+
+    static func shouldAutoGenerateSyntheticClip(source: ShotCaptureSource) -> Bool {
+        source == .simulatorDemo
+    }
+}
+
 struct CourseBundle: Codable {
     var courses: [CourseDetail]
 }
