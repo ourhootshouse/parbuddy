@@ -21,6 +21,7 @@ final class DATGlassesBridge: GlassesBridging {
     var onScoreConfirm: (() -> Void)?
     var onScorePrompt: (() -> Void)?
     var onVoiceTrigger: (() -> Void)?
+    var onHoleStep: ((Int) -> Void)?
 
     private var session: DeviceSession?
     private var display: Display?
@@ -28,6 +29,18 @@ final class DATGlassesBridge: GlassesBridging {
     private var inputs: Inputs?
     private var frameToken: AnyListenerToken?
     private var inputTask: Task<Void, Never>?
+    private var inputsStateToken: AnyListenerToken?
+    private var inputsErrorToken: AnyListenerToken?
+    private var inputsGeneration = 0
+    private var inputsRetryTask: Task<Void, Never>?
+    private var inputsRetryAttempt = 0
+    private var inputEventCount = 0
+    private var sessionPaused = false
+    private var captureShortPressTask: Task<Void, Never>?
+    private var inputMapper = GlassesInputMapper()
+    private var donTokens: [AnyListenerToken] = []
+    private var donStates: [DeviceIdentifier: DonState] = [:]
+    private var donListenersRegistered = false
     private var sessionTask: Task<Void, Never>?
     private let recorder = ShotClipRecorder()
     private var recording = false
@@ -234,7 +247,7 @@ final class DATGlassesBridge: GlassesBridging {
             return
         }
         do {
-            try await display.send(HUDLayout.yardage(snapshot))
+            try await display.send(HUDLayout.yardage(snapshot, fallback: displayFallback))
             isConnected = true
             supportsDisplay = true
         } catch {
@@ -251,10 +264,23 @@ final class DATGlassesBridge: GlassesBridging {
             return
         }
         do {
-            try await display.send(HUDLayout.scorePrompt(hole: hole, par: par, strokes: strokes))
+            try await display.send(HUDLayout.scorePrompt(hole: hole, par: par, strokes: strokes, fallback: displayFallback))
             statusText = "Score H\(hole) · \(strokes)"
         } catch {
             statusText = error.localizedDescription
+        }
+    }
+
+    /// Display buttons work independently of the beta Inputs capability.
+    /// Show them only while the Inputs capability is unavailable or inactive.
+    private var displayFallback: HUDFallback? {
+        if let inputs, inputs.state == .active { return nil }
+        return HUDFallback { [weak self] action in
+            Task { @MainActor in
+                guard let self else { return }
+                self.diag.log("Glasses display button: \(action.logDescription)")
+                self.perform(action)
+            }
         }
     }
 
@@ -315,35 +341,64 @@ final class DATGlassesBridge: GlassesBridging {
     }
 
     private func handleInput(_ event: InputEvent) {
+        inputEventCount += 1
+        inputsRetryAttempt = 0
+        let input = GlassesInput(event)
+        let action = inputMapper.action(for: input)
+        diag.log("Glasses input #\(inputEventCount): \(input.logDescription) → \(action.logDescription)")
+        // Meta sends a SHORT_PRESS right before a DOUBLE_PRESS on the capture button.
+        // Hold the short press briefly so a double-press starts voice instead of a clip.
+        if case .capture(.shortPress, _) = input {
+            captureShortPressTask?.cancel()
+            captureShortPressTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 450_000_000)
+                guard let self, !Task.isCancelled else { return }
+                self.captureShortPressTask = nil
+                self.perform(.captureClip)
+            }
+            return
+        }
+        if case .capture(.doublePress, _) = input, let pending = captureShortPressTask {
+            pending.cancel()
+            captureShortPressTask = nil
+            diag.log("Glasses input: dropped the short press that preceded the double-press")
+        }
+        perform(action)
+    }
+
+    private func perform(_ action: GlassesInputAction) {
+        guard action != .none else { return }
         onWake?()
-        switch event {
-        case .nav(let direction, _, _):
-            switch direction {
-            case .up:
-                onScoreNudge?(1)
-            case .down:
-                onScoreNudge?(-1)
-            default:
-                break
-            }
-        case .select:
+        switch action {
+        case .scoreNudge(let delta):
+            onScoreNudge?(delta)
+        case .scoreConfirm:
             onScoreConfirm?()
-        case .button:
+        case .scorePrompt:
             onScorePrompt?()
-        case .capture(let pressType, _, _):
-            switch pressType {
-            case .hold, .doublePress:
-                onVoiceTrigger?()
-            default:
-                onCaptureGesture?()
-            }
-        default:
+        case .voice:
+            onVoiceTrigger?()
+        case .captureClip:
+            onCaptureGesture?()
+        case .holeStep(let delta):
+            onHoleStep?(delta)
+        case .none:
             break
         }
     }
 
     private func startSession() async throws {
-        if session != nil { return }
+        if let existing = session {
+            if existing.state != .stopped {
+                // The session is alive; make sure inputs are attached (they can drop after a doff or resume).
+                if existing.state == .started, inputs == nil {
+                    await attachInputs(on: existing, reason: "HUD refresh found inputs detached")
+                }
+                return
+            }
+            diag.log("Previous glasses session is stopped; creating a new one")
+            clearSessionState()
+        }
         let wearables = Wearables.shared
         let selector = AutoDeviceSelector(wearables: wearables)
         diag.log("Starting glasses session; devices=\(wearables.devices.count)")
@@ -373,13 +428,27 @@ final class DATGlassesBridge: GlassesBridging {
         sessionTask = Task { [weak self] in
             for await state in states {
                 guard let self else { return }
+                guard self.session === created else { return }
                 self.diag.update(session: String(describing: state))
-                if state == .started {
-                    await self.attachCapabilities(on: created)
-                }
-                if state == .stopped {
+                switch state {
+                case .started:
+                    self.isConnected = true
+                    let resumed = self.sessionPaused
+                    self.sessionPaused = false
+                    await self.attachCapabilities(on: created, restartInputs: resumed)
+                case .paused:
+                    // Beta capabilities (inputs) don't resume properly; re-add them on resume.
+                    self.sessionPaused = true
+                    self.diag.log("Glasses session paused")
+                case .stopped:
                     self.isConnected = false
                     self.diag.update(connected: false)
+                    self.diag.log("Glasses session stopped; inputs detached")
+                    if self.session === created {
+                        self.clearSessionState()
+                    }
+                default:
+                    break
                 }
             }
         }
@@ -393,7 +462,14 @@ final class DATGlassesBridge: GlassesBridging {
         diag.log("Glasses connected")
     }
 
-    private func attachCapabilities(on session: DeviceSession) async {
+    private func clearSessionState() {
+        detachInputs(reason: "session cleared")
+        display = nil
+        session = nil
+        sessionPaused = false
+    }
+
+    private func attachCapabilities(on session: DeviceSession, restartInputs: Bool = false) async {
         let displayCapable = Wearables.shared.devices.contains { id in
             Wearables.shared.deviceForIdentifier(id)?.supportsDisplay() == true
         }
@@ -408,20 +484,141 @@ final class DATGlassesBridge: GlassesBridging {
                 diag.log("Attaching glasses display failed: \(PairingDiagnosticsFormat.describe(error))")
             }
         }
-        if inputs == nil {
-            let configuration = InputsConfiguration(
-                sources: [.captouch, .captureButton, .actionButton],
-                consumeBack: false
-            )
-            if let attached = try? session.addInputs(configuration: configuration) {
-                inputs = attached
-                inputTask = Task { [weak self] in
-                    for await event in attached.events {
-                        guard let self else { return }
-                        self.handleInput(event)
+        registerDonListeners()
+        if restartInputs, inputs != nil {
+            diag.log("Glasses session resumed; re-adding inputs")
+            detachInputs(reason: "session resumed")
+        }
+        await attachInputs(on: session, reason: restartInputs ? "session resumed" : "session started")
+    }
+
+    private static let inputSources: Set<MWDATInputs.InputSource> = [.captouch, .neuralBand, .captureButton, .actionButton, .neuralBandDrag]
+
+    private func attachInputs(on session: DeviceSession, reason: String) async {
+        guard inputs == nil else { return }
+        guard session.state == .started else {
+            diag.setInputsStatus("Not attached (session \(session.state))")
+            return
+        }
+        inputsRetryTask?.cancel()
+        inputsRetryTask = nil
+        let sourceList = "captouch, neuralBand, captureButton, actionButton, neuralBandDrag"
+        let configuration = InputsConfiguration(sources: Self.inputSources, consumeBack: false)
+        do {
+            guard let attached = try session.addInputs(configuration: configuration) else {
+                diag.recordInputsFailure("addInputs returned nil; the device session was not started")
+                diag.setInputsStatus("Failed: addInputs returned nil (\(reason))")
+                diag.log("Attaching glasses inputs returned nil (\(reason))")
+                scheduleInputsRetry(on: session)
+                return
+            }
+            inputs = attached
+            inputsGeneration += 1
+            let generation = inputsGeneration
+            diag.setInputsStatus("Attached (\(reason)); state \(attached.state); sources \(sourceList)")
+            diag.log("Glasses inputs attached (\(reason)); state=\(attached.state); sources=\(sourceList)")
+            inputsStateToken = attached.statePublisher.listen { [weak self] state in
+                Task { @MainActor in
+                    guard let self, self.inputsGeneration == generation else { return }
+                    self.diag.log("Glasses inputs state: \(state)")
+                    self.diag.setInputsStatus("Attached; state \(state); events received \(self.inputEventCount)")
+                }
+            }
+            inputsErrorToken = attached.errorPublisher.listen { [weak self] error in
+                Task { @MainActor in
+                    guard let self, self.inputsGeneration == generation else { return }
+                    self.diag.recordInputsFailure("\(error) — \(error.description)")
+                    self.diag.log("Glasses inputs error: \(error) — \(error.description)")
+                    self.detachInputs(reason: "inputs error \(error)")
+                    if let current = self.session, current.state == .started {
+                        self.scheduleInputsRetry(on: current)
                     }
                 }
             }
+            inputTask = Task { [weak self] in
+                for await event in attached.events {
+                    guard let self else { return }
+                    guard self.inputsGeneration == generation else { return }
+                    self.handleInput(event)
+                }
+                guard let self, self.inputsGeneration == generation else { return }
+                self.diag.log("Glasses input event stream ended (inputs removed, glasses doffed, or a terminal error)")
+                self.detachInputs(reason: "event stream ended")
+                if let current = self.session, current.state == .started, self.isAnyGlassesDonned {
+                    self.scheduleInputsRetry(on: current)
+                }
+            }
+        } catch {
+            diag.recordInputsFailure(PairingDiagnosticsFormat.describe(error))
+            diag.setInputsStatus("Failed: \(PairingDiagnosticsFormat.describe(error)) (\(reason))")
+            diag.log("Attaching glasses inputs failed (\(reason)): \(PairingDiagnosticsFormat.describe(error))")
+            scheduleInputsRetry(on: session)
+        }
+    }
+
+    private func detachInputs(reason: String) {
+        inputsGeneration += 1
+        inputTask?.cancel()
+        inputTask = nil
+        inputsStateToken = nil
+        inputsErrorToken = nil
+        if inputs != nil {
+            inputs = nil
+            if let session, session.state != .stopped {
+                try? session.removeInputs()
+            }
+            diag.log("Glasses inputs detached: \(reason)")
+        }
+        diag.setInputsStatus("Not attached (\(reason))")
+    }
+
+    private func scheduleInputsRetry(on session: DeviceSession) {
+        guard inputsRetryAttempt < 5 else {
+            diag.log("Glasses inputs retry limit reached; will retry when the session restarts or the glasses are worn again")
+            return
+        }
+        inputsRetryAttempt += 1
+        let attempt = inputsRetryAttempt
+        let delay = UInt64(attempt) * 1_500_000_000
+        inputsRetryTask?.cancel()
+        inputsRetryTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: delay)
+            guard let self, !Task.isCancelled else { return }
+            guard self.session === session, session.state == .started, self.inputs == nil else { return }
+            self.diag.log("Retrying glasses inputs attachment (attempt \(attempt))")
+            await self.attachInputs(on: session, reason: "retry \(attempt)")
+        }
+    }
+
+    private var isAnyGlassesDonned: Bool {
+        donStates.isEmpty || donStates.values.contains { $0 != .doffed }
+    }
+
+    private func registerDonListeners() {
+        let wearables = Wearables.shared
+        for id in wearables.devices where donStates[id] == nil || !donListenersRegistered {
+            guard let device = wearables.deviceForIdentifier(id) else { continue }
+            donStates[id] = device.donState
+            let token = device.addDeviceStateListener { [weak self] state in
+                Task { @MainActor in
+                    self?.handleDonState(state.donState, device: id)
+                }
+            }
+            donTokens.append(token)
+        }
+        donListenersRegistered = true
+    }
+
+    private func handleDonState(_ state: DonState, device: DeviceIdentifier) {
+        let previous = donStates[device]
+        guard previous != state else { return }
+        donStates[device] = state
+        diag.log("Glasses wear state: \(previous.map { String(describing: $0) } ?? "unknown") → \(state)")
+        // Known SDK issue: inputs stop working after the glasses are taken off and put back on.
+        if state == .donned, previous == .doffed, let session, session.state == .started {
+            detachInputs(reason: "glasses worn again")
+            inputsRetryAttempt = 0
+            Task { await self.attachInputs(on: session, reason: "glasses worn again") }
         }
     }
 }
