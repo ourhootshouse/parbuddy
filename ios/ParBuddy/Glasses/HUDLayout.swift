@@ -19,8 +19,10 @@ enum HUDLayout {
                 Text(snapshot.toPar, style: .body)
             }
             Image(image: YardageHUDRenderer.card(snapshot), sizePreset: .fill, cornerRadius: .small)
-            if snapshot.recording {
-                Text("● REC", style: .meta, color: .secondary)
+            if let toast = snapshot.toast, !toast.isEmpty {
+                Text(toast, style: .meta, color: .secondary)
+            } else if snapshot.recording {
+                Text("● REC POV", style: .meta, color: .secondary)
             } else if snapshot.gpsWarning {
                 Text("GPS weak", style: .meta, color: .secondary)
             }

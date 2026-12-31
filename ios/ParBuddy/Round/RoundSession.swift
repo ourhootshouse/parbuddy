@@ -30,6 +30,15 @@ final class RoundSession: ObservableObject {
     )
     @Published var previewHole = 7
     @Published var hudPreviewMode: HUDPreviewMode = .default
+    @Published var voiceScoringEnabled = false
+    @Published var autoCapturePOVEnabled = false
+    @Published var hudToast: String? = nil
+    @Published var activeClub: String? = nil
+
+    let voiceController = VoiceScoringController()
+    var povAutoCapture = POVAutoCaptureMonitor()
+    var voiceUndoStack: [VoiceUndoEntry] = []
+    var hudToastTask: Task<Void, Never>?
 
     let store: RoundStore
     let location = LocationService()
@@ -78,6 +87,7 @@ final class RoundSession: ObservableObject {
         }
         self.glasses.configure()
         bindGlassesCallbacks()
+        bindVoiceController()
         if glassesMode == .simulated {
             Task { await self.glasses.connect() }
         }
@@ -135,6 +145,9 @@ final class RoundSession: ObservableObject {
         }
         glasses.onScorePrompt = { [weak self] in
             self?.beginScorePromptForCurrentHole()
+        }
+        glasses.onVoiceTrigger = { [weak self] in
+            self?.triggerPushToTalk()
         }
     }
 
@@ -315,7 +328,7 @@ final class RoundSession: ObservableObject {
             scorePrompt.beginIfUnscored(hole: completed, existingScore: score(for: completedNumber))
             syncPromptPublished()
         }
-        wakeHUD()
+        showHUDToast("Auto-advanced · Hole \(clamped)", speakText: "Hole \(clamped).")
     }
 
     func nudgeScore(_ delta: Int) {
@@ -544,7 +557,8 @@ final class RoundSession: ObservableObject {
                 scorePromptHole: pendingScoreHole,
                 scorePromptPar: pendingScoreHole.flatMap { number in self.hole(number: number)?.par },
                 scorePromptStrokes: pendingScore,
-                unit: distanceUnit
+                unit: distanceUnit,
+                toast: hudToast
             )
             previewHole = hole.number
             return
@@ -726,6 +740,7 @@ final class RoundSession: ObservableObject {
             if let next = advance.ingest(sample, holes: round?.course.holes ?? []) {
                 applyAutoAdvance(to: next)
             }
+            handlePOVAutoCaptureSample(sample)
         } else {
             yardage = GeoMath.teePreviewYardages(hole: hole, unit: unit)
         }
@@ -755,13 +770,14 @@ final class RoundSession: ObservableObject {
             recording: isRecording,
             sleeping: hudSleeping,
             gpsWarning: yardage.isStale && !yardage.isTeePreview,
-            unit: distanceUnit
+            unit: distanceUnit,
+            toast: hudToast
         )
         await glasses.sendHUD(snapshot)
         previewSnapshot = snapshot
     }
 
-    private func updateScore(hole: Int, mutate: (inout HoleScore) -> Void) {
+    func updateScore(hole: Int, mutate: (inout HoleScore) -> Void) {
         guard var round else { return }
         if let idx = round.scores.firstIndex(where: { $0.hole == hole }) {
             mutate(&round.scores[idx])
@@ -769,7 +785,7 @@ final class RoundSession: ObservableObject {
         self.round = round
     }
 
-    private func persist() {
+    func persist() {
         store.saveActiveRound(round)
     }
 

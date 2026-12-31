@@ -11,6 +11,7 @@ final class MockGlassesBridge: GlassesBridging {
     var onScoreNudge: ((Int) -> Void)?
     var onScoreConfirm: (() -> Void)?
     var onScorePrompt: (() -> Void)?
+    var onVoiceTrigger: (() -> Void)?
     private(set) var lastHUD: HUDSnapshot?
     private(set) var lastScorePrompt: (hole: Int, par: Int, strokes: Int)?
 
@@ -84,5 +85,15 @@ final class MockGlassesBridge: GlassesBridging {
     func simulateScoreEntry() {
         onWake?()
         onScorePrompt?()
+    }
+
+    func simulateVoiceTrigger() {
+        onWake?()
+        onVoiceTrigger?()
+    }
+
+    func simulateCaptureGesture() {
+        onWake?()
+        onCaptureGesture?()
     }
 }

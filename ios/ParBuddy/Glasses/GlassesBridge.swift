@@ -31,6 +31,7 @@ protocol GlassesBridging: AnyObject {
     var onScoreNudge: ((Int) -> Void)? { get set }
     var onScoreConfirm: (() -> Void)? { get set }
     var onScorePrompt: (() -> Void)? { get set }
+    var onVoiceTrigger: (() -> Void)? { get set }
 
     var requiresPairingConfirmation: Bool { get }
 

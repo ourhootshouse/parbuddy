@@ -22,6 +22,7 @@ struct GlassesHubView: View {
                         mode: $session.hudPreviewMode
                     )
                     previewControls
+                    voiceAndPOVCard
                     simulateCard
                     pairCard
                     GlassesDiagnosticsLink()
@@ -170,6 +171,49 @@ struct GlassesHubView: View {
             .buttonStyle(PBSecondaryButtonStyle())
             .accessibilityHint("Reads the hole, par, distance to the center, and score aloud.")
 
+        }
+        .padding(16)
+        .pbCard()
+    }
+
+    private var voiceAndPOVCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("HANDS-FREE VOICE & POV")
+                    .font(.system(size: 12, weight: .heavy))
+                    .foregroundStyle(PBTheme.mute)
+                Spacer()
+                Text(session.voiceController.activeInputRouteLabel)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(PBTheme.sage)
+            }
+            SettingsRow(icon: "mic.fill", title: "Voice scoring (\"ParBuddy\")") {
+                Toggle("", isOn: Binding(
+                    get: { session.voiceScoringEnabled },
+                    set: { session.setVoiceScoringEnabled($0) }
+                ))
+                .labelsHidden()
+                .tint(PBTheme.primaryFill)
+            }
+            SettingsRow(icon: "video.badge.waveform", title: "Auto-capture POV at address") {
+                Toggle("", isOn: Binding(
+                    get: { session.autoCapturePOVEnabled },
+                    set: { session.setAutoCapturePOVEnabled($0) }
+                ))
+                .labelsHidden()
+                .tint(PBTheme.primaryFill)
+            }
+            Text("Say \"ParBuddy\" followed by \"log a five\", \"two putts\", \"fairway hit\", \"mark shot with 7 iron\", \"record\", or \"undo\". On glasses, double-press or hold capture to talk, or short-press to record POV.")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(PBTheme.mute)
+            if session.glassesMode == .simulated {
+                HStack(spacing: 8) {
+                    previewButton("Sim: Par") { session.simulateVoiceCommand("I made par") }
+                    previewButton("Sim: 2 Putts") { session.simulateVoiceCommand("two putts") }
+                    previewButton("Sim: POV") { session.simulateVoiceCommand("record") }
+                    previewButton("Undo") { session.simulateVoiceCommand("undo") }
+                }
+            }
         }
         .padding(16)
         .pbCard()

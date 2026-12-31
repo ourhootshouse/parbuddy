@@ -251,14 +251,18 @@ enum ShotTracerPhysics {
         landing: TracePoint? = nil,
         trackedPoints: [TracePoint] = [],
         config: ShotShapeConfig = .defaultConfig,
-        aspectRatio: Double = 9.0 / 16.0
+        aspectRatio: Double = 9.0 / 16.0,
+        perspective: TracerCameraPerspective = .downTheLine
     ) -> FlightCurve {
         let clampedBall = TracePoint(
             x: ShotTracerMath.clampHandle(ball.x),
             y: ShotTracerMath.clampHandle(ball.y),
             t: 0
         )
-        let horizon = min(max(horizonY, 0.18), 0.65)
+        let isPOV = perspective == .pov
+        let camDist = isPOV ? 2.1 : 4.2
+        let baseFocalY = isPOV ? 0.68 : 0.84
+        let horizon = min(max(isPOV ? min(horizonY, 0.42) : horizonY, 0.18), 0.65)
         let defaultVanish = landing?.x ?? (clampedBall.x <= 0.52 ? min(0.62, clampedBall.x + 0.08) : max(0.38, clampedBall.x - 0.10))
 
         // Base parameters from user's shot-shape & height priors.
@@ -271,7 +275,7 @@ enum ShotTracerPhysics {
             launchDirDeg: baseDir,
             curve: baseCurve,
             vanishU: defaultVanish,
-            focalY: 0.84
+            focalY: baseFocalY
         )
 
         let hasObservations = landing != nil || trackedPoints.count >= 2
@@ -289,6 +293,7 @@ enum ShotTracerPhysics {
                     horizonY: horizon,
                     vanishU: p.vanishU,
                     aspectRatio: aspectRatio,
+                    camDist: camDist,
                     focalY: p.focalY
                 )
                 var cost = 0.0
@@ -366,6 +371,7 @@ enum ShotTracerPhysics {
             horizonY: horizon,
             vanishU: params.vanishU,
             aspectRatio: aspectRatio,
+            camDist: camDist,
             focalY: params.focalY
         )
     }
