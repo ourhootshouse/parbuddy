@@ -2,6 +2,7 @@ import SwiftUI
 
 enum AppTab: Hashable {
     case play
+    case stats
     case friends
     case history
     case glasses
@@ -23,6 +24,9 @@ struct RootView: View {
                     CoursePickerView(session: session, selectedTab: $tab)
                         .tabItem { Label("Play", systemImage: "flag.fill") }
                         .tag(AppTab.play)
+                    NavigationStack { StatsDashboardView(session: session) }
+                        .tabItem { Label("Stats", systemImage: "chart.line.uptrend.xyaxis") }
+                        .tag(AppTab.stats)
                     FriendsView()
                         .tabItem { Label("Friends", systemImage: "person.2.fill") }
                         .badge(social.incomingRequestCount)

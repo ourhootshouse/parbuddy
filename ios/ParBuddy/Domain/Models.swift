@@ -389,6 +389,9 @@ struct HUDSnapshot: Equatable, Sendable {
     var scorePromptStrokes: Int? = nil
     var unit: DistanceUnit = .yards
     var toast: String? = nil
+    var playsLike: String? = nil
+    var recommendedClub: String? = nil
+    var nextHazard: String? = nil
 }
 
 enum HUDPreviewMode: String, CaseIterable, Identifiable, Sendable {

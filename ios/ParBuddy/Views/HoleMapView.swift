@@ -9,7 +9,54 @@ struct HoleMapView: View {
     var body: some View {
         MapReader { proxy in
             Map(position: $position, interactionModes: [.pan, .zoom, .rotate]) {
+                ForEach(session.holeHazards) { callout in
+                    if callout.hazard.polygon.count >= 3 {
+                        MapPolygon(coordinates: callout.hazard.polygon.map(\.coordinate))
+                            .foregroundStyle(
+                                callout.hazard.kind == .water
+                                    ? Color(hex: "38BDF8").opacity(0.32)
+                                    : PBTheme.amber.opacity(0.28)
+                            )
+                            .stroke(
+                                callout.hazard.kind == .water
+                                    ? Color(hex: "38BDF8").opacity(0.85)
+                                    : PBTheme.amber.opacity(0.85),
+                                lineWidth: 1.5
+                            )
+                    }
+                    Annotation(callout.hazard.kind.title, coordinate: callout.hazard.center.coordinate) {
+                        Text("\(callout.frontDistance)/\(callout.carryDistance)")
+                            .font(.pbNumber(11, weight: .heavy))
+                            .foregroundStyle(callout.hazard.kind == .water ? Color(hex: "BAE6FD") : PBTheme.amber)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(Color.black.opacity(0.75), in: Capsule())
+                    }
+                }
+                ForEach(session.layupOptions) { layup in
+                    Annotation("Layup \(layup.leaveDistance)", coordinate: layup.coordinate.coordinate) {
+                        Text("\(layup.leaveDistance)")
+                            .font(.pbNumber(10, weight: .heavy))
+                            .foregroundStyle(PBTheme.sage)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(PBTheme.card.opacity(0.88), in: Capsule())
+                            .overlay(Capsule().stroke(PBTheme.sage.opacity(0.5), lineWidth: 1))
+                    }
+                }
                 if let hole = session.currentHole, let player = session.playerCoordinate {
+                    if let activeShot = session.activeTrackedShot {
+                        MapPolyline(coordinates: [activeShot.start.coordinate, player.coordinate])
+                            .stroke(PBTheme.amber, style: StrokeStyle(lineWidth: 2.5, dash: [6, 4]))
+                        Annotation("Shot", coordinate: activeShot.start.coordinate) {
+                            Text(activeShot.clubShortName)
+                                .font(.system(size: 11, weight: .heavy))
+                                .foregroundStyle(PBTheme.onPrimary)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 4)
+                                .background(PBTheme.primaryFill, in: Capsule())
+                        }
+                    }
                     let pin = hole.green.center.coordinate
                     let playerCoord = player.coordinate
                     if let waypoint = session.waypoint {

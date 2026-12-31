@@ -4,6 +4,8 @@ struct GPSSample: Equatable, Sendable {
     var coordinate: LatLon
     var horizontalAccuracyMeters: Double
     var timestamp: Date
+    var altitudeMeters: Double? = nil
+    var verticalAccuracyMeters: Double? = nil
 }
 
 /// Auto-advances holes only after leaving the current green and dwelling near the next tee.

@@ -40,7 +40,9 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
         let sample = GPSSample(
             coordinate: LatLon(lat: location.coordinate.latitude, lon: location.coordinate.longitude),
             horizontalAccuracyMeters: location.horizontalAccuracy,
-            timestamp: location.timestamp
+            timestamp: location.timestamp,
+            altitudeMeters: location.verticalAccuracy >= 0 ? location.altitude : nil,
+            verticalAccuracyMeters: location.verticalAccuracy >= 0 ? location.verticalAccuracy : nil
         )
         Task { @MainActor in
             self.sample = sample
