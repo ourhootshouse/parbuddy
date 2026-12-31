@@ -102,7 +102,7 @@ final class RoundSession: ObservableObject {
         }
         self.glasses.configure()
         bindGlassesCallbacks()
-        if !glasses.glassesControlsEnabled {
+        if !self.glasses.glassesControlsEnabled {
             glassesControlsNote = "Glasses controls are off. The glasses show distance only; use the phone to score."
         }
         bindVoiceController()
