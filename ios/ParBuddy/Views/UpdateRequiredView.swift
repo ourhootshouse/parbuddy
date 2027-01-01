@@ -93,6 +93,11 @@ final class AppVersionGate: ObservableObject {
     }
 
     func check() async {
+        // UI tests launch a debug build whose build number is below the production minimum.
+        if ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("-UITest") }) {
+            requiredConfig = nil
+            return
+        }
         generation += 1
         let current = generation
         let result: AppVersionConfig?
