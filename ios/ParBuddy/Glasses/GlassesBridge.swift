@@ -36,6 +36,11 @@ protocol GlassesBridging: AnyObject {
     var onHoleStep: ((Int) -> Void)? { get set }
     /// On-HUD fallback action to upload diagnostics immediately.
     var onSendLogs: (() -> Void)? { get set }
+    /// Called when the glasses switch between controls and display-only mode.
+    var onControlsModeChange: ((_ controlsEnabled: Bool, _ automatic: Bool) -> Void)? { get set }
+    /// Whether "Glasses controls (beta)" is on. Off means display-only.
+    var glassesControlsEnabled: Bool { get }
+    func setGlassesControls(enabled: Bool, reason: String, automatic: Bool)
 
     var requiresPairingConfirmation: Bool { get }
 
@@ -61,4 +66,11 @@ extension GlassesBridging {
     }
 
     func beginRegistration() async {}
+
+    var onControlsModeChange: ((_ controlsEnabled: Bool, _ automatic: Bool) -> Void)? {
+        get { nil }
+        set {}
+    }
+    var glassesControlsEnabled: Bool { true }
+    func setGlassesControls(enabled: Bool, reason: String, automatic: Bool) {}
 }

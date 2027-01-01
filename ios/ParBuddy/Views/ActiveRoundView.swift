@@ -57,6 +57,15 @@ struct ActiveRoundView: View {
                             .overlay(Capsule().stroke(PBTheme.sage.opacity(0.45), lineWidth: 1))
                             .padding(.bottom, 8)
                     }
+                    if let note = session.glassesControlsNote {
+                        Text(note)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(PBTheme.mute)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 14)
+                            .padding(.bottom, 6)
+                            .accessibilityIdentifier("glassesControlsNote")
+                    }
                     HStack(alignment: .bottom, spacing: 12) {
                         yardageModule
                         Spacer()

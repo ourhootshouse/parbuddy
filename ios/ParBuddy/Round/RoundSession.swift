@@ -41,6 +41,8 @@ final class RoundSession: ObservableObject {
     @Published var voiceScoringEnabled = false
     @Published var autoCapturePOVEnabled = false
     @Published var hudToast: String? = nil
+    /// Small note on the phone when the glasses are in display-only mode.
+    @Published var glassesControlsNote: String? = nil
     @Published var activeClub: String? = nil
 
     let voiceController = VoiceScoringController()
@@ -100,6 +102,9 @@ final class RoundSession: ObservableObject {
         }
         self.glasses.configure()
         bindGlassesCallbacks()
+        if !self.glasses.glassesControlsEnabled {
+            glassesControlsNote = "Glasses controls are off. The glasses show distance only; use the phone to score."
+        }
         bindVoiceController()
         speakerSubscription = speaker.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
@@ -172,6 +177,29 @@ final class RoundSession: ObservableObject {
         }
         glasses.onSendLogs = { [weak self] in
             self?.sendLogsFromHUD()
+        }
+        glasses.onControlsModeChange = { [weak self] enabled, automatic in
+            self?.glassesControlsModeChanged(enabled: enabled, automatic: automatic)
+        }
+    }
+
+    /// "Glasses controls (beta)". Off means the glasses only show yardage.
+    var glassesControlsEnabled: Bool { glasses.glassesControlsEnabled }
+
+    func setGlassesControlsEnabled(_ enabled: Bool) {
+        guard enabled != glasses.glassesControlsEnabled else { return }
+        glasses.setGlassesControls(enabled: enabled, reason: "changed in Settings", automatic: false)
+        objectWillChange.send()
+    }
+
+    private func glassesControlsModeChanged(enabled: Bool, automatic: Bool) {
+        objectWillChange.send()
+        if automatic, !enabled {
+            glassesControlsNote = "Glasses switched to display-only after repeated disconnects. Distance stays on the glasses; use the phone to score."
+        } else if enabled {
+            glassesControlsNote = nil
+        } else {
+            glassesControlsNote = "Glasses controls are off. The glasses show distance only; use the phone to score."
         }
     }
 

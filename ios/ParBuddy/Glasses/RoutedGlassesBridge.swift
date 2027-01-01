@@ -32,6 +32,15 @@ final class RoutedGlassesBridge: GlassesBridging {
     var onSendLogs: (() -> Void)? {
         didSet { rebindCallbacks() }
     }
+    var onControlsModeChange: ((_ controlsEnabled: Bool, _ automatic: Bool) -> Void)? {
+        didSet { rebindCallbacks() }
+    }
+
+    var glassesControlsEnabled: Bool { live.glassesControlsEnabled }
+
+    func setGlassesControls(enabled: Bool, reason: String, automatic: Bool) {
+        live.setGlassesControls(enabled: enabled, reason: reason, automatic: automatic)
+    }
 
     init(mode: GlassesHUDMode, live: GlassesBridging, mock: MockGlassesBridge? = nil) {
         self.mode = mode
@@ -163,5 +172,6 @@ final class RoutedGlassesBridge: GlassesBridging {
         live.onHoleStep = onHoleStep
         mock.onSendLogs = onSendLogs
         live.onSendLogs = onSendLogs
+        live.onControlsModeChange = onControlsModeChange
     }
 }
