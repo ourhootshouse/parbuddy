@@ -28,11 +28,13 @@ final class ParBuddyUITests: XCTestCase {
             menuButton.tap()
         }
         XCTAssertTrue(item.waitForExistence(timeout: 4), "Menu item \(item) should be visible")
-        if item.isHittable {
-            item.tap()
-            return
+        // Avoid isHittable, which fails the test outright when a SwiftUI menu has no activation point.
+        var frame = item.frame
+        for _ in 0..<5 {
+            if frame.width > 1, frame.height > 1, frame.origin.x.isFinite, frame.origin.y.isFinite { break }
+            usleep(300_000)
+            frame = item.frame
         }
-        let frame = item.frame
         if frame.width > 1, frame.height > 1, frame.origin.x.isFinite, frame.origin.y.isFinite {
             item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             return

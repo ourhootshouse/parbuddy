@@ -224,6 +224,10 @@ final class DATGlassesBridge: GlassesBridging {
     }
 
     func connect() async {
+        GlassesHealthRecorder.shared.syncLiveState = { [weak self] in
+            guard let self else { return (session: false, display: false) }
+            return (session: self.session?.state == .started, display: self.display?.state == .started)
+        }
         diag.log("Connect requested; registration=\(Wearables.shared.registrationState)")
         reconnectPolicy.userRequestedConnect()
         do {
@@ -289,8 +293,19 @@ final class DATGlassesBridge: GlassesBridging {
             return
         }
         lastYardageSnapshot = snapshot
-        GlassesHealthRecorder.shared.hudRequested()
+        GlassesHealthRecorder.shared.syncLiveState = { [weak self] in
+            guard let self else { return (session: false, display: false) }
+            return (session: self.session?.state == .started, display: self.display?.state == .started)
+        }
         desiredContent = .hud(snapshot, fallbackButtons: wantsFallbackButtons)
+        var measured = snapshot
+        if measured.sleeping, !GlassesDisplayPolicy.allowsSleepClear(inputsActive: inputsActive) {
+            measured.sleeping = false
+        }
+        let measuredContent: GlassesDisplayContent = measured.sleeping ? .cleared : .hud(measured, fallbackButtons: wantsFallbackButtons)
+        if GlassesDisplayPolicy.shouldSend(measuredContent, current: shownContent) {
+            GlassesHealthRecorder.shared.hudRequested()
+        }
         scheduleDisplaySend(reason: "HUD update")
     }
 
@@ -403,7 +418,10 @@ final class DATGlassesBridge: GlassesBridging {
         if content == .cleared, !GlassesDisplayPolicy.allowsSleepClear(inputsActive: inputsActive) {
             return
         }
-        guard GlassesDisplayPolicy.shouldSend(content, current: shownContent) else { return }
+        guard GlassesDisplayPolicy.shouldSend(content, current: shownContent) else {
+            GlassesHealthRecorder.shared.hudUnchanged()
+            return
+        }
         if display.state != .started {
             let deferred = "Glasses display: send deferred, display state \(display.state)"
             if deferred != lastDeferredLog {
@@ -811,6 +829,10 @@ final class DATGlassesBridge: GlassesBridging {
                 switch state {
                 case .started:
                     self.isConnected = true
+                    GlassesHealthRecorder.shared.syncLiveState = { [weak self] in
+                        guard let self else { return (session: false, display: false) }
+                        return (session: self.session?.state == .started, display: self.display?.state == .started)
+                    }
                     GlassesHealthRecorder.shared.sessionStarted()
                     self.reconnectPolicy.sessionStarted(now: Date())
                     let resumed = self.sessionPaused

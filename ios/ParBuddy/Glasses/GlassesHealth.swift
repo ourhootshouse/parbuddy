@@ -125,6 +125,7 @@ final class GlassesHealthRecorder: ObservableObject {
     private var adoptedChaos = false
 
     var isActive: Bool { active }
+    var syncLiveState: (() -> (session: Bool, display: Bool))?
 
     func setBar(_ bar: GlassesHealthBar) {
         self.bar = bar
@@ -164,6 +165,15 @@ final class GlassesHealthRecorder: ObservableObject {
         fallbackSwitches = 0
         backgrounds = 0
         adoptedChaos = false
+        lastInputLabel = "unknown"
+        lastInputIgnored = false
+        if mode == "live", let state = syncLiveState?() {
+            sessionUp = state.session
+            if state.session && state.display {
+                displayUp = true
+                blankStarted = nil
+            }
+        }
         latest = snapshot(now: now, ended: false)
     }
 
@@ -218,7 +228,12 @@ final class GlassesHealthRecorder: ObservableObject {
         if pendingHUDAt == nil { pendingHUDAt = now }
     }
 
+    func hudUnchanged() {
+        pendingHUDAt = nil
+    }
+
     func hudAcknowledged(now: Date = Date()) {
+        tick(now: now)
         guard active else { return }
         if let pendingHUDAt {
             latencies.append(max(0, now.timeIntervalSince(pendingHUDAt)))
@@ -274,6 +289,7 @@ final class GlassesHealthRecorder: ObservableObject {
     }
 
     func currentReport(now: Date = Date()) -> GlassesHealthReport? {
+        if active && adoptedChaos { return latest }
         if active {
             tick(now: now)
             return snapshot(now: now, ended: false)
@@ -297,6 +313,9 @@ final class GlassesHealthRecorder: ObservableObject {
         }
         if let p95, p95 >= bar.maxP95HUDLatencySeconds {
             failures.append(String(format: "p95 HUD latency %.2f s (limit %.2f s)", p95, bar.maxP95HUDLatencySeconds))
+        }
+        if let pendingHUDAt, now.timeIntervalSince(pendingHUDAt) >= bar.maxP95HUDLatencySeconds {
+            failures.append(String(format: "HUD update unacknowledged for %.2f s (limit %.2f s)", now.timeIntervalSince(pendingHUDAt), bar.maxP95HUDLatencySeconds))
         }
         if unintended > bar.maxUnintendedScoreEntries {
             failures.append("\(unintended) unintended score entries (limit \(bar.maxUnintendedScoreEntries))")

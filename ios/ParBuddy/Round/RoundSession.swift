@@ -337,13 +337,14 @@ final class RoundSession: ObservableObject {
         wakeHUD()
         Task { await loadSmartCourseData(forceConditions: true) }
         SocialStore.shared.syncRoundStarted(round)
-        if glassesMode == .live || ChaosGlassesSetting.isEnabled() {
+        if glassesMode == .live || (glassesMode == .simulated && ChaosGlassesSetting.isEnabled()) {
             GlassesHealthRecorder.shared.startRound(
                 id: round.id.uuidString,
                 mode: glassesMode.rawValue,
-                chaos: ChaosGlassesSetting.isEnabled()
+                chaos: glassesMode == .simulated && ChaosGlassesSetting.isEnabled()
             )
             DiagnosticsUploader.shared.startHealthUploads()
+            Task { await GlassesHealthConfig.refresh() }
             if ChaosGlassesSetting.isEnabled(), glassesMode == .simulated {
                 ChaosGlassesController.shared.start()
             }

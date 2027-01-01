@@ -36,7 +36,9 @@ struct GlassesDiagnosticsView: View {
         NavigationStack {
             List {
                 Section("Glasses health") {
-                    if let report = health.latest ?? GlassesHealthRecorder.loadHistory().first {
+                  TimelineView(.periodic(from: .now, by: 2)) { _ in
+VStack(alignment: .leading, spacing: 8) {
+                   if let report = health.currentReport() ?? GlassesHealthRecorder.loadHistory().first {
                         Text("Glasses health: \(report.passed ? "Pass" : "Fail")")
                             .font(.headline)
                             .foregroundStyle(report.passed ? Color.green : Color.red)
@@ -47,7 +49,9 @@ struct GlassesDiagnosticsView: View {
                     } else {
                         Text("Glasses health: no round recorded yet")
                             .accessibilityIdentifier("glassesHealthResult")
-                    }
+                   }
+}
+                  }
                 }
                 Section {
                     Button {

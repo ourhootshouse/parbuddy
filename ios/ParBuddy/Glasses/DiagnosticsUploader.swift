@@ -365,7 +365,7 @@ final class DiagnosticsUploader: ObservableObject {
     }
 
     func uploadHealth(note: String) async {
-        _ = await upload(reason: .manual, note: note, crashReport: nil, force: true)
+        _ = await upload(reason: .periodic, note: note, crashReport: nil, force: false)
     }
 
     /// Manual "Send logs now" / "Send to developer". Works even when automatic sharing is off.
