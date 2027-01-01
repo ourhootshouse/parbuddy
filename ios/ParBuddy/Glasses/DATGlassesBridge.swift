@@ -1051,7 +1051,6 @@ final class DATGlassesBridge: GlassesBridging {
             }
         }
     }
-}
 
 
     // MARK: - Glasses controls (beta) and display-only fallback
@@ -1097,3 +1096,4 @@ final class DATGlassesBridge: GlassesBridging {
             onControlsModeChange?(enabled, automatic)
         }
     }
+}
