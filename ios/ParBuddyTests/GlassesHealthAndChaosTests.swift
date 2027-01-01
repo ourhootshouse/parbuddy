@@ -9,11 +9,11 @@ final class GlassesHealthAndChaosTests: XCTestCase {
         let c = ChaosScenario.timeline(seed: 1150)
         XCTAssertEqual(a, b)
         XCTAssertNotEqual(a, c)
-        let kinds = Set(a.map(.kind))
+        let kinds = Set(a.map { $0.kind })
         for kind in [ChaosEventKind.deviceEndedSession, .rapidRepeatedEnds, .neuralBandTap, .inputsPermissionDenied, .inputsCommunicationError, .displayStoppedAfterSleepClear, .slowDisplayAck, .droppedDisplayAck, .background, .foreground] {
             XCTAssertTrue(kinds.contains(kind), "Missing chaos scenario \(kind)")
         }
-        let drops = a.filter { $0.kind == .deviceEndedSession }.map(.at)
+        let drops = a.filter { $0.kind == .deviceEndedSession }.map { $0.at }
         for pair in zip(drops, drops.dropFirst()) {
             let gap = pair.1 - pair.0
             XCTAssertGreaterThanOrEqual(gap, 10)
