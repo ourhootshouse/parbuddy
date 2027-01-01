@@ -339,7 +339,13 @@ final class ChaosGlassesEngine {
         case .deviceEndedSession, .rapidRepeatedEnds:
             if sessionUp { endSession() }
         case .neuralBandTap:
-            guard sessionUp, inputsActive, controlsEnabled else { return }
+            guard sessionUp else { return }
+            if !inputsActive || !controlsEnabled {
+                // The tap still arrived, but inputs were down or display-only mode ignored it.
+                health.input(source: "neuralBandDrag", type: "drag", ignored: true, now: date(now))
+                health.input(source: "neuralBand", type: "select", ignored: true, now: date(now))
+                return
+            }
             // Zero-distance drag followed by select from the Neural Band.
             health.input(source: "neuralBandDrag", type: "drag", ignored: true, now: date(now))
             let select = GlassesInputAction.scoreConfirm
