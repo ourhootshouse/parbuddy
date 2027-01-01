@@ -51,7 +51,7 @@ enum AppVersionPolicy {
     }
 
     @MainActor
-    static func openTestFlight(_ config: AppVersionConfig?, open: (URL, @escaping (Bool) -> Void) -> Void) {
+    static func openTestFlight(_ config: AppVersionConfig?, open: @escaping (URL, @escaping (Bool) -> Void) -> Void) {
         let fallback = webURL(for: config)
         open(appURL(for: config)) { success in
             if !success {
