@@ -10,7 +10,9 @@ struct ParBuddyApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            UpdateGateContainer {
+                RootView()
+            }
         }
     }
 }

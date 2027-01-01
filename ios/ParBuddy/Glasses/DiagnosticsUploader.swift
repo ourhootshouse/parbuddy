@@ -68,6 +68,10 @@ enum DiagnosticsUploadPolicy {
     }
 
     /// Classifies a diagnostics log line into an automatic upload trigger, if any.
+    static func suppressesAutomaticUpload(_ reason: DiagnosticsUploadReason, glassesMode: GlassesHUDMode) -> Bool {
+        reason == .inputAttachFailed && glassesMode == .simulated
+    }
+
     static func trigger(for message: String) -> DiagnosticsUploadReason? {
         let lower = message.lowercased()
         if lower.hasPrefix("glasses input #") { return nil }
@@ -76,6 +80,8 @@ enum DiagnosticsUploadPolicy {
            lower.contains("failed") || lower.contains("stopped") || lower.contains("recovery limit") || lower.contains("deferred") {
             return .displayProblem
         }
+        // Missing microphone audio is not a glasses Inputs failure.
+        if lower.hasPrefix("voice recognizer state:"), lower.contains("no audio input") { return nil }
         if lower.hasPrefix("glasses inputs retry limit reached") { return .inputAttachFailed }
         if lower.contains("input"), lower.contains("fail") || lower.contains("error") || lower.contains("unavailable") || lower.contains("returned nil") || lower.contains("denied") {
             return .inputAttachFailed
@@ -197,6 +203,15 @@ final class DiagnosticsUploader: ObservableObject {
     private let session: URLSession
     private let offlineQueue: DiagnosticsOfflineQueue
 
+    /// Actual mode of the current round, including the default simulated mode and restored rounds.
+    var currentGlassesMode: GlassesHUDMode?
+
+    private var effectiveGlassesMode: GlassesHUDMode {
+        currentGlassesMode
+            ?? GlassesHUDMode(rawValue: defaults.string(forKey: "parbuddy.glassesHUDMode") ?? "")
+            ?? .simulated
+    }
+
     private var glassesTabVisible = false
     private var roundActiveWithGlasses = false
     private var lastUploadedEntryID: UUID?
@@ -312,6 +327,7 @@ final class DiagnosticsUploader: ObservableObject {
 
     private func scheduleAutomaticUpload(reason: DiagnosticsUploadReason) {
         guard DiagnosticsUploadPolicy.sharingEnabled(defaults: defaults) else { return }
+        if DiagnosticsUploadPolicy.suppressesAutomaticUpload(reason, glassesMode: effectiveGlassesMode) { return }
         if pendingReason == nil || reason == .connectionFailed || reason == .inputAttachFailed || reason == .displayProblem || reason == .error {
             pendingReason = reason
         }
@@ -349,6 +365,9 @@ final class DiagnosticsUploader: ObservableObject {
         var remaining: [DiagnosticsUploadPayload] = []
         var stopped = false
         for payload in queued {
+            if payload.reason == DiagnosticsUploadReason.inputAttachFailed.rawValue, payload.glassesMode == GlassesHUDMode.simulated.rawValue {
+                continue
+            }
             if stopped {
                 remaining.append(payload)
                 continue
@@ -373,6 +392,9 @@ final class DiagnosticsUploader: ObservableObject {
     ) async -> Result<String, Error> {
         if !force && !DiagnosticsUploadPolicy.sharingEnabled(defaults: defaults) {
             return .failure(DiagnosticsUploadError.sharingDisabled)
+        }
+        if !force && DiagnosticsUploadPolicy.suppressesAutomaticUpload(reason, glassesMode: effectiveGlassesMode) {
+            return .failure(DiagnosticsUploadError.suppressedInSimulatedMode)
         }
         if isUploading && !force {
             scheduleAutomaticUpload(reason: reason)
@@ -458,7 +480,7 @@ final class DiagnosticsUploader: ObservableObject {
             sessionState: diagnostics.sessionState,
             inputAttachStatus: String(scrub(PairingDiagnosticsFormat.sanitize(inputStatus)).prefix(280)),
             registration: diagnostics.registration,
-            glassesMode: defaults.string(forKey: "parbuddy.glassesHUDMode"),
+            glassesMode: reason == .inputAttachFailed ? effectiveGlassesMode.rawValue : (currentGlassesMode?.rawValue ?? defaults.string(forKey: "parbuddy.glassesHUDMode")),
             lastFailure: diagnostics.failure.map { scrub($0.details) },
             devices: diagnostics.devices.map { scrub($0) },
             permissions: diagnostics.permissions.mapValues { scrub($0) },
@@ -495,6 +517,7 @@ extension DiagnosticsUploader {
 
 enum DiagnosticsUploadError: LocalizedError {
     case sharingDisabled
+    case suppressedInSimulatedMode
     case busy
     case badResponse
     case http(Int)
@@ -502,6 +525,7 @@ enum DiagnosticsUploadError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .sharingDisabled: return "Diagnostics sharing is turned off."
+        case .suppressedInSimulatedMode: return "Automatic input reports are not sent in simulated glasses mode."
         case .busy: return "An upload is already in progress."
         case .badResponse: return "Unexpected server response."
         case .http(let code): return "Server returned \(code)."
