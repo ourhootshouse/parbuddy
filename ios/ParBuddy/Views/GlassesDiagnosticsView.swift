@@ -26,6 +26,7 @@ struct GlassesDiagnosticsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var copied = false
     @ObservedObject private var uploader = DiagnosticsUploader.shared
+    @ObservedObject private var health = GlassesHealthRecorder.shared
     @State private var sending = false
     @State private var sendResultTitle = ""
     @State private var sendResultMessage = ""
@@ -34,6 +35,24 @@ struct GlassesDiagnosticsView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section("Glasses health") {
+                  TimelineView(.periodic(from: .now, by: 2)) { _ in
+VStack(alignment: .leading, spacing: 8) {
+                   if let report = health.currentReport() ?? GlassesHealthRecorder.loadHistory().first {
+                        Text("Glasses health: \(report.passed ? "Pass" : "Fail")")
+                            .font(.headline)
+                            .foregroundStyle(report.passed ? Color.green : Color.red)
+                            .accessibilityIdentifier("glassesHealthResult")
+                        Text(report.plainEnglish)
+                            .font(.footnote)
+                            .accessibilityIdentifier("glassesHealthDetails")
+                    } else {
+                        Text("Glasses health: no round recorded yet")
+                            .accessibilityIdentifier("glassesHealthResult")
+                   }
+}
+                  }
+                }
                 Section {
                     Button {
                         UIPasteboard.general.string = diagnostics.report

@@ -126,6 +126,7 @@ final class DATGlassesBridge: GlassesBridging {
         lifecycleObservers = [
             center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in
+                    GlassesHealthRecorder.shared.backgrounded()
                     guard let self, self.awaitingRegistration else { return }
                     self.diag.log("ParBuddy moved to the background while waiting for Meta AI")
                 }
@@ -223,6 +224,10 @@ final class DATGlassesBridge: GlassesBridging {
     }
 
     func connect() async {
+        GlassesHealthRecorder.shared.syncLiveState = { [weak self] in
+            guard let self else { return (session: false, display: false) }
+            return (session: self.session?.state == .started, display: self.display?.state == .started)
+        }
         diag.log("Connect requested; registration=\(Wearables.shared.registrationState)")
         reconnectPolicy.userRequestedConnect()
         do {
@@ -288,7 +293,19 @@ final class DATGlassesBridge: GlassesBridging {
             return
         }
         lastYardageSnapshot = snapshot
+        GlassesHealthRecorder.shared.syncLiveState = { [weak self] in
+            guard let self else { return (session: false, display: false) }
+            return (session: self.session?.state == .started, display: self.display?.state == .started)
+        }
         desiredContent = .hud(snapshot, fallbackButtons: wantsFallbackButtons)
+        var measured = snapshot
+        if measured.sleeping, !GlassesDisplayPolicy.allowsSleepClear(inputsActive: inputsActive) {
+            measured.sleeping = false
+        }
+        let measuredContent: GlassesDisplayContent = measured.sleeping ? .cleared : .hud(measured, fallbackButtons: wantsFallbackButtons)
+        if GlassesDisplayPolicy.shouldSend(measuredContent, current: shownContent) {
+            GlassesHealthRecorder.shared.hudRequested()
+        }
         scheduleDisplaySend(reason: "HUD update")
     }
 
@@ -401,7 +418,10 @@ final class DATGlassesBridge: GlassesBridging {
         if content == .cleared, !GlassesDisplayPolicy.allowsSleepClear(inputsActive: inputsActive) {
             return
         }
-        guard GlassesDisplayPolicy.shouldSend(content, current: shownContent) else { return }
+        guard GlassesDisplayPolicy.shouldSend(content, current: shownContent) else {
+            GlassesHealthRecorder.shared.hudUnchanged()
+            return
+        }
         if display.state != .started {
             let deferred = "Glasses display: send deferred, display state \(display.state)"
             if deferred != lastDeferredLog {
@@ -417,6 +437,7 @@ final class DATGlassesBridge: GlassesBridging {
             switch content {
             case .hud(let snapshot, let fallback):
                 try await display.send(HUDLayout.yardage(snapshot, fallback: fallback ? displayFallback : nil))
+                GlassesHealthRecorder.shared.hudAcknowledged()
                 isConnected = true
                 supportsDisplay = true
             case .cleared:
@@ -448,11 +469,13 @@ final class DATGlassesBridge: GlassesBridging {
                 self.diag.log("Glasses display state: \(state)")
                 switch state {
                 case .started:
+                    GlassesHealthRecorder.shared.displayVisible(true)
                     self.displayRecoveryAttempts = 0
                     self.lastDeferredLog = nil
                     self.shownContent = nil
                     self.scheduleDisplaySend(reason: "display started")
                 case .stopped:
+                    GlassesHealthRecorder.shared.displayVisible(false)
                     self.shownContent = nil
                     if self.session?.state == .started {
                         self.recoverDisplay(reason: "display stopped")
@@ -630,6 +653,7 @@ final class DATGlassesBridge: GlassesBridging {
         }
         // Raw event with its source and type, plus what the app did with it.
         diag.log("Glasses input #\(inputEventCount): raw \(Self.rawDescription(event)) | \(input.logDescription) → \(action.logDescription)\(note)")
+        GlassesHealthRecorder.shared.input(source: String(describing: event.source), type: input.logDescription, ignored: !note.isEmpty)
         if action != .none {
             lastPerformedAction = action
             lastPerformedAt = now
@@ -682,8 +706,12 @@ final class DATGlassesBridge: GlassesBridging {
         case .scoreNudge(let delta):
             onScoreNudge?(delta)
         case .scoreConfirm:
+            if !scorePromptShowing {
+                GlassesHealthRecorder.shared.scoreEntryOpened()
+            }
             onScoreConfirm?()
         case .scorePrompt:
+            GlassesHealthRecorder.shared.scoreEntryOpened()
             onScorePrompt?()
         case .voice:
             onVoiceTrigger?()
@@ -801,6 +829,11 @@ final class DATGlassesBridge: GlassesBridging {
                 switch state {
                 case .started:
                     self.isConnected = true
+                    GlassesHealthRecorder.shared.syncLiveState = { [weak self] in
+                        guard let self else { return (session: false, display: false) }
+                        return (session: self.session?.state == .started, display: self.display?.state == .started)
+                    }
+                    GlassesHealthRecorder.shared.sessionStarted()
                     self.reconnectPolicy.sessionStarted(now: Date())
                     let resumed = self.sessionPaused
                     self.sessionPaused = false
@@ -816,6 +849,7 @@ final class DATGlassesBridge: GlassesBridging {
                     if self.session === created {
                         self.clearSessionState()
                         self.reconnectPolicy.sessionEndedByDevice(now: Date())
+                        GlassesHealthRecorder.shared.sessionEndedByDevice()
                         self.noteSessionDrop()
                         self.diag.log("Glasses session: waiting \(Int(self.reconnectPolicy.automaticRetryDelay(now: Date()).rounded()))s before restarting (backoff)")
                         self.scheduleReconnect()
@@ -1085,6 +1119,7 @@ final class DATGlassesBridge: GlassesBridging {
             inputsRetryTask = nil
             detachInputs(reason: "display-only mode")
             diag.log("Glasses mode switch: display-only (\(reason)); inputs detached, yardage HUD only, phone controls unchanged")
+            if automatic { GlassesHealthRecorder.shared.displayOnlySwitch() }
             if let yardage = lastYardageSnapshot {
                 desiredContent = .hud(yardage, fallbackButtons: true)
             }

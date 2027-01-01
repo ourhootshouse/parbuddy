@@ -174,7 +174,7 @@ jobs:
               sys.exit(1)
           print("Built ParBuddy.app Info.plist includes UILaunchScreen and supported orientations")
           PY
-          xcodebuild \
+          python3 ci-run-tests.py 120 \
             -project ParBuddy.xcodeproj \
             -scheme ParBuddy \
             -configuration Debug \
@@ -285,7 +285,7 @@ jobs:
           )"
           echo "Using $DEST"
           rm -rf UITests.xcresult ui-screenshots
-          xcodebuild \
+          python3 ci-run-tests.py 180 \
             -project ParBuddy.xcodeproj \
             -scheme ParBuddyUITests \
             -configuration Debug \
