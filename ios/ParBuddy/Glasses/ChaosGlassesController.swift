@@ -14,17 +14,23 @@ final class ChaosGlassesController: ObservableObject {
 
     private var task: Task<Void, Never>?
 
-    func start(seed: UInt64 = ChaosGlassesSetting.seed(), wallSeconds: Double = 24) {
+    func start(seed: UInt64 = ChaosGlassesSetting.seed(), wallSeconds: Double? = nil) {
         stop()
         result = nil
         statusLine = "Chaos glasses running"
+        let isUITest = ProcessInfo.processInfo.arguments.contains("-UITestChaosGlasses")
+        let playbackSeconds = wallSeconds ?? (isUITest ? 2 : 24)
         task = Task { [weak self] in
             let engine = ChaosGlassesEngine(seed: seed)
             engine.begin()
             let duration = 600.0
-            let steps = 120
+            // Advance the full virtual timeline in small steps, but redraw only a few times.
+            let steps = isUITest ? 4 : 24
+            let clock = ContinuousClock()
+            let began = clock.now
             for i in 1...steps {
-                try? await Task.sleep(nanoseconds: UInt64(wallSeconds / Double(steps) * 1_000_000_000))
+                let deadline = began.advanced(by: .seconds(playbackSeconds * Double(i) / Double(steps)))
+                try? await clock.sleep(until: deadline)
                 guard let self, !Task.isCancelled else { return }
                 engine.advancePublic(to: duration * Double(i) / Double(steps))
                 self.displayShowsYardage = engine.yardageVisible
