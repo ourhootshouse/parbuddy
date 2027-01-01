@@ -1,3 +1,23 @@
+
+function sanitizeHealth(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const src = value as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(src).slice(0, 40)) {
+    if (typeof item === 'string') out[key] = item.slice(0, 500);
+    else if (typeof item === 'number' || typeof item === 'boolean' || item === null) out[key] = item;
+    else if (Array.isArray(item)) out[key] = item.slice(0, 80).map((entry) => (typeof entry === 'string' ? entry.slice(0, 120) : entry));
+    else if (item && typeof item === 'object') {
+      const nested: Record<string, unknown> = {};
+      for (const [nk, nv] of Object.entries(item as Record<string, unknown>).slice(0, 40)) {
+        if (typeof nv === 'string' || typeof nv === 'number' || typeof nv === 'boolean' || nv === null) nested[nk] = nv;
+      }
+      out[key] = nested;
+    }
+  }
+  return out;
+}
+
 // Remote glasses diagnostics: phones upload PairingDiagnostics reports so the developer
 // can read them later. Reports never include location coordinates or media.
 import { clientKey, rateLimit } from "./rateLimit";
@@ -211,6 +231,7 @@ async function handleUpload(request: Request, env: Env): Promise<Response> {
   const payload = {
     reason, appVersion, appBuild, deviceModel, iosVersion, glassesState, sessionState, inputAttachStatus,
     registration, lastFailure, glassesMode, devices, permissions, checklist, crashReport, note, clientTime, events,
+    glassesHealth: sanitizeHealth(parsed.glassesHealth),
   };
   const payloadJson = JSON.stringify(payload);
   const id = shortId();

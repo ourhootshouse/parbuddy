@@ -80,6 +80,9 @@ struct ActiveRoundView: View {
                 if session.glassesMode == .simulated, session.hudPreviewVisible {
                     hudOverlay
                 }
+                if ChaosGlassesSetting.isEnabled(), session.glassesMode == .simulated {
+                    chaosStatus
+                }
             }
         }
         .sheet(isPresented: $showScorecard) {
@@ -375,6 +378,41 @@ struct ActiveRoundView: View {
         .padding(8)
         .background(.ultraThinMaterial, in: Capsule())
         .overlay(Capsule().stroke(PBTheme.hairline, lineWidth: 1))
+    }
+
+    @ObservedObject private var chaos = ChaosGlassesController.shared
+
+    private var chaosStatus: some View {
+        VStack {
+            Spacer()
+            VStack(alignment: .leading, spacing: 4) {
+                Text(chaos.statusLine)
+                    .accessibilityIdentifier("chaosStatus")
+                Text(chaos.displayShowsYardage ? "Yardage visible" : "Yardage blank")
+                    .accessibilityIdentifier("chaosYardageVisible")
+                Text(String(format: "Longest blank %.1f s", chaos.longestBlank))
+                    .accessibilityIdentifier("chaosLongestBlank")
+                Text(chaos.scorePromptVisible ? "Score prompt open" : "Score prompt closed")
+                    .accessibilityIdentifier("chaosScorePrompt")
+                if let result = chaos.result {
+                    Text("Restart storms \(result.restartStorms)")
+                        .accessibilityIdentifier("chaosRestartStorms")
+                    Text(result.fallbackActivated ? "Display-only fallback on" : "Display-only fallback off")
+                        .accessibilityIdentifier("chaosFallback")
+                    Text("Phantom score entries \(result.phantomScoreEntries)")
+                        .accessibilityIdentifier("chaosPhantomScores")
+                    Text(result.health.passed ? "Glasses health: Pass" : "Glasses health: Fail")
+                        .accessibilityIdentifier("chaosHealth")
+                    Text(String(format: "Drops %d", result.health.deviceEndedSessions))
+                        .accessibilityIdentifier("chaosDrops")
+                }
+            }
+            .font(.caption)
+            .padding(8)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .padding(.bottom, 90)
+        }
+        .allowsHitTesting(false)
     }
 
     private var hudOverlay: some View {

@@ -7,6 +7,7 @@ final class ParBuddyAppDelegate: NSObject, UIApplicationDelegate, UNUserNotifica
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         UNUserNotificationCenter.current().delegate = self
+        Task { @MainActor in await GlassesHealthConfig.refresh() }
         return true
     }
 

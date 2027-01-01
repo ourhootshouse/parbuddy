@@ -337,10 +337,27 @@ final class RoundSession: ObservableObject {
         wakeHUD()
         Task { await loadSmartCourseData(forceConditions: true) }
         SocialStore.shared.syncRoundStarted(round)
+        if glassesMode == .live || ChaosGlassesSetting.isEnabled() {
+            GlassesHealthRecorder.shared.startRound(
+                id: round.id.uuidString,
+                mode: glassesMode.rawValue,
+                chaos: ChaosGlassesSetting.isEnabled()
+            )
+            DiagnosticsUploader.shared.startHealthUploads()
+            if ChaosGlassesSetting.isEnabled(), glassesMode == .simulated {
+                ChaosGlassesController.shared.start()
+            }
+        }
     }
 
     func finishRound() {
         guard var round else { return }
+        if GlassesHealthRecorder.shared.isActive {
+            ChaosGlassesController.shared.stop()
+            GlassesHealthRecorder.shared.finishRound()
+            DiagnosticsUploader.shared.stopHealthUploads()
+            Task { await DiagnosticsUploader.shared.uploadHealth(note: "round ended") }
+        }
         speaker.stop()
         GroupPlayController.shared.roundFinished(roundId: round.id)
         round.endedAt = Date()

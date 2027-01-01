@@ -41,6 +41,7 @@ struct DiagnosticsUploadPayload: Codable, Equatable {
     var note: String?
     var clientTime: String
     var events: [Event]
+    var glassesHealth: GlassesHealthReport?
 }
 
 /// Pure helpers, kept separate so they can be unit tested.
@@ -343,6 +344,30 @@ final class DiagnosticsUploader: ObservableObject {
         }
     }
 
+    private var healthTask: Task<Void, Never>?
+
+    /// Upload the glasses health score every 2 minutes while a tracked round is active.
+    func startHealthUploads() {
+        healthTask?.cancel()
+        healthTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 120 * 1_000_000_000)
+                guard !Task.isCancelled, let self else { return }
+                guard GlassesHealthRecorder.shared.isActive else { return }
+                _ = await self.upload(reason: .periodic, note: "glasses health", crashReport: nil)
+            }
+        }
+    }
+
+    func stopHealthUploads() {
+        healthTask?.cancel()
+        healthTask = nil
+    }
+
+    func uploadHealth(note: String) async {
+        _ = await upload(reason: .manual, note: note, crashReport: nil, force: true)
+    }
+
     /// Manual "Send logs now" / "Send to developer". Works even when automatic sharing is off.
     @discardableResult
     func sendNow(note: String? = nil) async -> Result<String, Error> {
@@ -490,7 +515,8 @@ final class DiagnosticsUploader: ObservableObject {
             clientTime: PairingDiagnosticsFormat.timestamp(Date()),
             events: list.suffix(200).map {
                 DiagnosticsUploadPayload.Event(at: PairingDiagnosticsFormat.timestamp($0.date), message: scrub($0.message))
-            }
+            },
+            glassesHealth: GlassesHealthRecorder.shared.currentReport()
         )
     }
 }

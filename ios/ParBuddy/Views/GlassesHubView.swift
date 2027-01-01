@@ -145,6 +145,9 @@ struct GlassesHubView: View {
         .pbCard()
     }
 
+    @AppStorage(ChaosGlassesSetting.key) private var chaosEnabled = false
+    @AppStorage("parbuddy.chaosControlsVisible") private var chaosControlsVisible = false
+
     private var simulateCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             SettingsRow(icon: "sparkles", title: "Preview HUD without glasses") {
@@ -158,8 +161,19 @@ struct GlassesHubView: View {
                 .tint(PBTheme.primaryFill)
             }
             Text("This is a preview mode. It shows the glasses HUD on this iPhone so you can try Cycle Hole, Score Prompt, and Sleep / Wake without hardware. Tapping Pair Meta Ray-Ban Glasses pairs real hardware through the Meta AI app.")
+            Text("This is a preview mode. It shows the glasses HUD on this iPhone so you can try Cycle Hole, Score Prompt, and Sleep / Wake without hardware. Tapping Pair Meta Ray-Ban Glasses pairs real hardware through the Meta AI app.")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(PBTheme.mute)
+                .onLongPressGesture(minimumDuration: 2) {
+                    chaosControlsVisible.toggle()
+                }
+            if chaosControlsVisible {
+                Toggle("Chaos glasses (developer)", isOn: $chaosEnabled)
+                    .accessibilityIdentifier("chaosGlassesToggle")
+                Text("Replays the glasses failures seen in real rounds: dropped sessions, stray Neural Band taps, input errors, stopped displays, slow display updates, and backgrounding.")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(PBTheme.mute)
+            }
         }
         .padding(16)
         .pbCard()

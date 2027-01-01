@@ -34,7 +34,7 @@ describe("app version config", () => {
     const res = await get();
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("no-store");
-    expect(await res.json()).toEqual({ min_build: 0, testflight_url: "https://testflight.apple.com", testflight_app_url: "itms-beta://" });
+    expect(await res.json()).toMatchObject({ min_build: 0, testflight_url: "https://testflight.apple.com", testflight_app_url: "itms-beta://", glasses_health: { max_device_drops_per_10_min: 0 } });
   });
 
   it("lets only the admin change the minimum build", async () => {
