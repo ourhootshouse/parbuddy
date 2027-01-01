@@ -1,3 +1,5 @@
+import { handleConfigRoute } from "./config";
+import { handleAdminPush } from "./adminPush";
 import { demoSummaries, findDemoCourse, searchDemoCourses, toSummary } from "./demo";
 import { getGolfKitCourse, searchGolfKit } from "./golfkit";
 import { getOsmCourse, searchOsmCourses } from "./overpass";
@@ -200,6 +202,12 @@ export async function handleRequest(
   if (!limited.ok) {
     return json({ error: "rate_limited" }, 429, { "retry-after": String(limited.retryAfterSec) });
   }
+
+  const adminPushResponse = await handleAdminPush(request, env, socialDeps?.apnsFetch);
+  if (adminPushResponse) return adminPushResponse;
+
+  const configResponse = await handleConfigRoute(request, env);
+  if (configResponse) return configResponse;
 
   const diagnosticsResponse = await handleDiagnosticsRoute(request, env);
   if (diagnosticsResponse) return diagnosticsResponse;

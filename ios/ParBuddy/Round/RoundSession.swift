@@ -28,7 +28,13 @@ final class RoundSession: ObservableObject {
     @Published var weatherConditions: WeatherConditions?
     @Published var activeTrackedShot: TrackedShot?
     @Published var waypointMoved = false
-    @Published var glassesMode: GlassesHUDMode
+    @Published var glassesMode: GlassesHUDMode {
+        didSet {
+            if defaults === UserDefaults.standard {
+                DiagnosticsUploader.shared.currentGlassesMode = glassesMode
+            }
+        }
+    }
     @Published var voiceAnnouncementsEnabled: Bool
     @Published var hudPreviewVisible = true
     @Published var showPairingConfirmation = false
@@ -106,6 +112,9 @@ final class RoundSession: ObservableObject {
             glassesControlsNote = "Glasses controls are off. The glasses show distance only; use the phone to score."
         }
         bindVoiceController()
+        if defaults === UserDefaults.standard {
+            DiagnosticsUploader.shared.currentGlassesMode = glassesMode
+        }
         speakerSubscription = speaker.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
